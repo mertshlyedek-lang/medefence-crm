@@ -4,11 +4,12 @@ import uuid
 from datetime import date
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, Enum, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import Date, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
+from app.db.enum_types import PgEnum
 from app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
@@ -74,7 +75,7 @@ class ProductionLot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         String(50), unique=True, index=True, nullable=False
     )
     caliber: Mapped[CaliberEnum] = mapped_column(
-        Enum(CaliberEnum, name="caliber_enum", native_enum=True), nullable=False
+        PgEnum(CaliberEnum, name="caliber_enum"), nullable=False
     )
     quantity: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
@@ -82,15 +83,15 @@ class ProductionLot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     production_date: Mapped[date] = mapped_column(Date, nullable=False)
     machine_no: Mapped[str] = mapped_column(String(50), nullable=False)
     shift: Mapped[ShiftEnum] = mapped_column(
-        Enum(ShiftEnum, name="shift_enum", native_enum=True), nullable=False
+        PgEnum(ShiftEnum, name="shift_enum"), nullable=False
     )
     status: Mapped[LotStatus] = mapped_column(
-        Enum(LotStatus, name="lot_status_enum", native_enum=True),
+        PgEnum(LotStatus, name="lot_status_enum"),
         default=LotStatus.PLANLANDI,
         nullable=False,
     )
     source: Mapped[LotSource] = mapped_column(
-        Enum(LotSource, name="lot_source_enum", native_enum=True),
+        PgEnum(LotSource, name="lot_source_enum"),
         default=LotSource.MANUEL,
         server_default=LotSource.MANUEL.value,
         nullable=False,

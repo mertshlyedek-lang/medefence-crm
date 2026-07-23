@@ -2,10 +2,11 @@
 import enum
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Enum, String
+from sqlalchemy import Boolean, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
+from app.db.enum_types import PgEnum
 from app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
@@ -36,7 +37,7 @@ class User(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[UserRole] = mapped_column(
-        Enum(UserRole, name="user_role_enum", native_enum=True),
+        PgEnum(UserRole, name="user_role_enum"),
         default=UserRole.FABRIKA,
         nullable=False,
     )

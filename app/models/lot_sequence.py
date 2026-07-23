@@ -8,10 +8,11 @@ artırarak, eşzamanlı (concurrent) lot üretim isteklerinde çakışma
 """
 from datetime import date
 
-from sqlalchemy import Date, Enum, Integer, String, UniqueConstraint
+from sqlalchemy import Date, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base_class import Base
+from app.db.enum_types import PgEnum
 from app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 from app.models.production_lot import ShiftEnum
 
@@ -30,7 +31,7 @@ class LotSequence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     production_date: Mapped[date] = mapped_column(Date, nullable=False)
     machine_code: Mapped[str] = mapped_column(String(20), nullable=False)
     shift: Mapped[ShiftEnum] = mapped_column(
-        Enum(ShiftEnum, name="shift_enum", native_enum=True), nullable=False
+        PgEnum(ShiftEnum, name="shift_enum"), nullable=False
     )
     last_value: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"

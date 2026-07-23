@@ -3,11 +3,12 @@ import enum
 import uuid
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Enum, ForeignKey, Integer, String, Text
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base_class import Base
+from app.db.enum_types import PgEnum
 from app.db.mixins import TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
@@ -36,12 +37,12 @@ class ExcelLog(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "excel_logs"
 
     operation_type: Mapped[ExcelOperationType] = mapped_column(
-        Enum(ExcelOperationType, name="excel_operation_type_enum", native_enum=True),
+        PgEnum(ExcelOperationType, name="excel_operation_type_enum"),
         nullable=False,
     )
     file_name: Mapped[str] = mapped_column(String(255), nullable=False)
     status: Mapped[ExcelLogStatus] = mapped_column(
-        Enum(ExcelLogStatus, name="excel_log_status_enum", native_enum=True),
+        PgEnum(ExcelLogStatus, name="excel_log_status_enum"),
         default=ExcelLogStatus.SUCCESS,
         nullable=False,
     )
