@@ -1,0 +1,400 @@
+# Medefence CRM & MES
+
+Medefence mermi fabrikası için geliştirilen CRM & MES (Manufacturing Execution
+System) backend'i. Python **FastAPI** ve **PostgreSQL** üzerine, modüler ve
+ölçeklenebilir bir mimari ile inşa edilmektedir.
+
+## Proje Yapısı
+
+```
+Medefence-crm/
+├── app/
+│   ├── main.py                # FastAPI uygulama giriş noktası
+│   ├── core/
+│   │   ├── config.py          # Ortam değişkenleri / ayarlar (Settings)
+│   │   └── security.py        # Şifre hashleme + JWT üretim/doğrulama
+│   ├── db/
+│   │   ├── base_class.py      # SQLAlchemy Declarative Base
+│   │   ├── base.py            # Alembic için tüm modellerin tek import noktası
+│   │   ├── mixins.py          # UUID PK ve timestamp mixin'leri
+│   │   └── session.py         # Engine, SessionLocal, get_db dependency
+│   ├── models/                # SQLAlchemy ORM modelleri (veritabanı şeması)
+│   │   ├── user.py            # users tablosu + UserRole enum
+│   │   ├── production_lot.py  # production_lots tablosu + Caliber/Shift/LotStatus enum
+│   │   ├── lot_sequence.py    # lot_sequences: atomik lot numarası sayacı
+│   │   └── excel_log.py       # excel_logs tablosu + ilgili enum'lar
+│   ├── schemas/                # Pydantic request/response şemaları
+│   │   ├── auth.py             # Token, TokenPayload
+│   │   ├── user.py             # UserBase, UserCreate, UserRead
+│   │   ├── lot.py              # LotGenerateRequest, LotRead, LotStatusUpdateRequest, LotTraceabilityRead
+│   │   ├── ocr.py              # DocumentExtractionResult, OCRProcessResult
+│   │   └── excel.py            # ExcelImportResult, ExcelImportError
+│   ├── api/
+│   │   ├── deps.py             # get_current_user, RoleChecker (rol yetkilendirme)
+│   │   └── v1/
+│   │       ├── api.py          # v1 router aggregator
+│   │       ├── lots.py         # Lot generate/list/traceability/status endpoint'leri
+│   │       ├── ocr.py          # AI destekli evrak okuma (OCR) endpoint'i
+│   │       ├── excel.py        # Excel toplu import/export endpoint'leri
+│   │       ├── dashboard.py    # Yönetici dashboard'u (özet/makine analitiği/rapor)
+│   │       └── endpoints/      # auth (login), health
+│   ├── static/
+│   │   └── dashboard/          # Admin paneli (statik HTML/JS/CSS, Tailwind CDN)
+│   │       ├── index.html
+│   │       ├── app.js
+│   │       └── styles.css
+│   └── services/                # İş mantığı (business logic) katmanı
+│       ├── lot_service.py       # Otomatik/atomik lot üretimi + durum state machine
+│       ├── ocr_service.py       # GPT-4o Vision / Gemini tabanlı evrak okuma motoru
+│       ├── excel_service.py     # Excel import/export + excel_logs kaydı
+│       ├── analytics_service.py # Konsolide dashboard özeti + makine analitiği + rapor üretimi
+│       └── user_service.py      # Kullanıcı oluşturma / kimlik doğrulama
+├── alembic/                     # Veritabanı migration'ları
+│   └── versions/
+├── scripts/
+│   └── create_initial_admin.py # İlk Admin kullanıcısını oluşturan bootstrap script
+├── tests/                       # Pytest test suite (SQLite in-memory)
+├── alembic.ini
+├── requirements.txt
+├── requirements-dev.txt
+├── .env.example
+└── .gitignore
+```
+
+### Katman Sorumlulukları
+
+- **core**: Uygulama genel ayarları, güvenlik yardımcıları (JWT, hash) gibi
+  çapraz kesen (cross-cutting) bileşenler.
+- **db**: Veritabanı bağlantı/oturum altyapısı. Domain modelleri içermez.
+- **models**: SQLAlchemy ORM tabloları — veritabanı şemasının tek doğruluk
+  kaynağı (single source of truth).
+- **api**: HTTP katmanı (FastAPI router/endpoint'ler). İş mantığını
+  `services` katmanına devretmelidir.
+- **services**: İş kuralları ve veritabanı işlemlerinin uygulandığı katman
+  (örn. `UserService`, `ExcelImportService`).
+
+## Veritabanı Şeması (İlk Aşama)
+
+### `users`
+Kullanıcılar ve yetki rolleri.
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| full_name | String | |
+| username | String (unique) | |
+| email | String (unique, nullable) | |
+| hashed_password | String | |
+| role | Enum: `admin`, `merkez`, `fabrika`, `depo` | |
+| is_active | Boolean | |
+| created_at / updated_at | DateTime | |
+
+### `production_lots`
+Mermi üretim lotları.
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| lot_number | String (unique) | Lot numarası (`MAKİNE+VARDİYA+SIRA+YIL+AY+GÜN`, örn. `12Y1260723`) |
+| caliber | Enum | Kalibre (9x19mm, 7.62x39mm, 5.56x45mm, ...) — lot numarasına dahil değildir, ayrı bir alan olarak saklanır |
+| quantity | Integer (default 0) | Miktar |
+| production_date | Date | Üretim tarihi |
+| machine_no | String | Makine no (örn. `M-12`) |
+| shift | Enum: `X` (Sabah), `Y` (Akşam) | Vardiya (gece vardiyası yoktur) |
+| status | Enum | Durum (planlandi, uretimde, kalite_kontrolde, onaylandi, reddedildi, sevk_edildi) |
+| source | Enum: `manuel`, `ocr`, `excel_import` | Lotun nasıl oluşturulduğu (izlenebilirlik) |
+| gunpowder_lot_no | String (nullable) | Barut lot numarası (OCR ile doldurulabilir) |
+| primer_lot_no | String (nullable) | Kapsül lot numarası (OCR ile doldurulabilir) |
+| ambient_temperature_c | Float (nullable) | Ortam sıcaklığı (°C) |
+| ambient_humidity_percent | Float (nullable) | Ortam bağıl nemi (%) |
+| operator_notes | Text (nullable) | Operatör duruş/gözlem notları + durum değişikliği notları |
+| defect_quantity | Integer (default 0) | Fire/ıskarta (hatalı) adedi — dashboard hata oranı analizlerinin temeli |
+| operator_id | UUID (FK → users.id, `ON DELETE SET NULL`) | Lotu üreten operatör |
+| created_at / updated_at | DateTime | Üretim zamanı |
+
+### `lot_sequences` (dahili)
+Lot numarası üretiminde kullanılan atomik sayaç; API'den doğrudan erişilmez.
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| production_date | Date | |
+| machine_code | String | `machine_no` alanından çıkarılan sayısal kod (örn. `M-12` → `12`) |
+| shift | Enum: `X`, `Y` | |
+| last_value | Integer | (tarih, makine kodu, vardiya) için o güne ait son sıra no |
+
+Benzersizlik: `(production_date, machine_code, shift)` üzerinde `UNIQUE` kısıt.
+
+### `excel_logs`
+Excel import/export geçmişi (audit trail).
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| operation_type | Enum: `import`, `export` | |
+| file_name | String | |
+| status | Enum: `success`, `failed`, `partial` | |
+| row_count | Integer (nullable) | İşlenen satır sayısı |
+| error_message | Text (nullable) | |
+| user_id | UUID (FK → users.id, `ON DELETE CASCADE`) | İşlemi yapan kullanıcı |
+| production_lot_id | UUID (FK → production_lots.id, nullable, `ON DELETE SET NULL`) | İlişkili lot (varsa) |
+| created_at / updated_at | DateTime | |
+
+**İlişkiler (Foreign Key) özeti:**
+
+- `production_lots.operator_id` → `users.id`
+- `excel_logs.user_id` → `users.id`
+- `excel_logs.production_lot_id` → `production_lots.id`
+
+## Kimlik Doğrulama (JWT) ve Yetkilendirme
+
+- `POST /api/v1/auth/login` — kullanıcı adı/şifre ile giriş yapılır (form-data:
+  `username`, `password`), `access_token` (JWT, Bearer) döner.
+- Korunan endpoint'lere istek atarken `Authorization: Bearer <token>` header'ı
+  gönderilmelidir.
+- Rol tabanlı yetkilendirme `app/api/deps.py` içindeki `RoleChecker`
+  dependency'si ile uygulanır (örn. `require_lot_operator = RoleChecker([ADMIN,
+  MERKEZ, FABRIKA])`). Yeni bir endpoint için rol kısıtı eklemek üzere
+  `Depends(RoleChecker([...]))` kullanılabilir.
+- Sistemde henüz kullanıcı yokken ilk Admin'i oluşturmak için:
+
+  ```bash
+  python scripts/create_initial_admin.py --username admin --password "GucluBirSifre123!" --full-name "Sistem Yöneticisi"
+  ```
+
+## Otomatik Lot Üretim Motoru
+
+`POST /api/v1/lots/generate` (yalnızca Admin/Merkez/Fabrika rolleri) çağrıldığında:
+
+1. Operatör kalibre, makine no ve vardiya bilgisini gönderir (miktar
+   opsiyoneldir, bilinmiyorsa `0`).
+2. `app/services/lot_service.py`, makine numarasından sayısal kodu çıkarır
+   (örn. `M-12` → `12`) ve `(üretim tarihi, makine kodu, vardiya)` anahtarına
+   ait `lot_sequences` satırını `SELECT ... FOR UPDATE` ile kilitleyip bir
+   sonraki günlük sıra numarasını atomik olarak üretir — eşzamanlı iki istek
+   asla aynı numarayı almaz, ikinci istek birincinin transaction'ı bitene
+   kadar veritabanı seviyesinde bekletilir.
+3. `[MAKİNE_KODU][VARDİYA][GÜNLÜK_SIRA][YILIN_SON_HANESİ][AY][GÜN]` formatında
+   lot numarası üretilir (örn. `12Y1260723` → Makine 12, Akşam (Y), 1. lot,
+   2026-07-23) ve onay beklemeden `uretimde` durumunda `production_lots`
+   tablosuna, operatör (`operator_id`), makine (`machine_no`) ve zaman
+   (`created_at`) bilgisiyle birlikte kaydedilir. Kalibre, lot numarasına
+   dahil edilmez; ayrı bir alan olarak saklanır.
+
+> Not: Yıl bilgisi tek haneye (son rakam) indirgendiği için 10 yıllık bir
+> döngüde (örn. 2026 ve 2036) aynı rakam tekrar kullanılır. Bu, talep edilen
+> formatın bilinen bir sınırlamasıdır.
+
+Diğer endpoint'ler:
+
+- `GET /api/v1/lots/` — `caliber`, `status`, `machine_no`, `shift`,
+  `date_from`, `date_to` query parametreleriyle filtrelenebilir liste
+  (tüm roller görebilir).
+- `GET /api/v1/lots/{lot_number}/traceability` — bir lotun operatör
+  adı/soyadı dahil tam künyesini döner.
+
+## Lot Durumu ve Kalite Kontrol (Durum Makinesi)
+
+`PATCH /api/v1/lots/{lot_number}/status` ile bir lotun durumu, aşağıdaki
+izin verilen geçişlere göre güncellenir (`app/services/lot_service.py` içindeki
+`_FORWARD_TRANSITIONS`):
+
+```
+PLANLANDI → URETIMDE → KALITE_KONTROLDE → ONAYLANDI → SEVK_EDILDI
+                                        ↘ REDDEDILDI → URETIMDE (yeniden işleme)
+```
+
+- Kurallara aykırı bir geçiş denenirse `409 Conflict` döner.
+- `ONAYLANDI` / `REDDEDILDI` kararı yalnızca **Admin** veya **Merkez**
+  rolündeki kullanıcılar tarafından verilebilir (Fabrika denerse `403`).
+- `PLANLANDI → URETIMDE → KALITE_KONTROLDE` ve `REDDEDILDI → URETIMDE`
+  geçişleri Admin/Merkez/Fabrika rolleri tarafından yapılabilir.
+- Opsiyonel `note` alanı, durum bilgisiyle birlikte `operator_notes`
+  alanına eklenir (örn. red gerekçesi).
+
+## AI Destekli Evrak Okuma (OCR) — Fotoğraftan Excel'e
+
+`POST /api/v1/ocr/process-document`, operatörlerin gün sonunda elle
+doldurduğu "dolum/duruş kağıdı" formunun fotoğrafını (JPG/PNG) veya PDF'ini
+alır; GPT-4o Vision ya da Google Gemini ile okuyup **tek istekte** hem bir
+`production_lots` kaydı hem de orijinal şablona benzer bir `.xlsx` dosyası
+üretir:
+
+1. `app/services/ocr_service.py`, `.env` içindeki `OCR_PROVIDER` ayarına
+   (`openai` veya `gemini`) göre ilgili sağlayıcıyı seçer ve görseli
+   base64/inline olarak modele gönderir.
+2. Türkçe bir prompt ile modelden **sadece JSON** yanıt istenir: makine no,
+   vardiya, tarih, kalibre, miktar, barut/kapsül lot no'ları, ortam
+   sıcaklık/nem değerleri, operatör duruş notları ve tüm tablo satırları.
+3. Yanıt, savunmacı (defensive) biçimde ayrıştırılır: sorunlu/okunaksız bir
+   alan tüm isteği başarısız kılmaz, `None` bırakılıp `confidence_warnings`
+   listesine not düşülür; vardiya ve kalibre serbest metinleri (`"Akşam"`,
+   `"9mm"` gibi) sistemdeki enum değerlerine eşlenir.
+4. Kritik alanlar (`machine_no`, `shift`, `caliber`) AI tarafından
+   okunamazsa, istek `machine_no_override` / `shift_override` /
+   `caliber_override` / `quantity_override` form alanlarıyla
+   tamamlanabilir; hâlâ eksikse `422` döner.
+5. Başarılı olursa: `lot_service.create_production_lot(..., source=OCR)` ile
+   lot oluşturulur, `excel_service.build_extraction_excel(...)` ile evrak
+   `.xlsx`'e çevrilir (base64 olarak yanıt gövdesinde döner) ve işlem
+   `excel_logs` tablosuna kaydedilir.
+
+> API anahtarı tanımlı değilse (`OPENAI_API_KEY` / `GEMINI_API_KEY`)
+> endpoint anlaşılır bir `503` döner; kod çökmez.
+
+## Excel Import & Export Servisi
+
+`app/services/excel_service.py`, `pandas` + `openpyxl` kullanır:
+
+- `GET /api/v1/excel/export` — `caliber`, `status`, `machine_no`, `shift`,
+  `date_from`, `date_to` filtreleriyle lot listesini `.xlsx` olarak indirir
+  (tüm roller erişebilir, salt okunur). İşlem `excel_logs`'a `export`
+  olarak kaydedilir.
+- `POST /api/v1/excel/import` — toplu üretim/test Excel dosyasını
+  `production_lots` tablosuna aktarır (yalnızca Admin/Merkez/Fabrika).
+  Zorunlu sütunlar: `caliber`, `machine_no`, `shift`, `quantity`,
+  `production_date`. Opsiyonel: `lot_number` (boşsa `lot_service` ile
+  otomatik üretilir), `status` (boşsa `uretimde`).
+  - Her satır bağımsız bir **SAVEPOINT** (`db.begin_nested()`) içinde
+    işlenir: hatalı bir satır yalnızca kendisini etkiler, önceki başarılı
+    satırları geri almaz (**kısmi başarı / partial success** desteklenir).
+  - Yanıt (`ExcelImportResult`) toplam/başarılı/başarısız satır sayılarını,
+    oluşturulan lot numaralarını ve satır bazlı hata mesajlarını içerir.
+  - İşlem `excel_logs`'a `import` olarak, genel durumu (`success` /
+    `partial` / `failed`) ile birlikte kaydedilir.
+
+## Yönetici Dashboard'u ve Konsolide Analiz Servisi
+
+`app/services/analytics_service.py`, yüzlerce evrak/lotu tek tek incelemek
+yerine tüm veriyi tek ekranda özetler. Basit toplam/ortalama/gruplama
+sorguları doğrudan veritabanı seviyesinde (`SUM`, `AVG`, `COUNT`, `GROUP BY`)
+çalıştırılır; yalnızca günlük/haftalık/aylık dönem etiketleme Python
+tarafında yapılır (veritabanları arası taşınabilirlik için). Tüm dashboard
+endpoint'leri yalnızca **Admin** ve **Merkez** rolüne açıktır
+(`require_merkez_or_admin`).
+
+- `GET /api/v1/dashboard/summary` — `date_from`, `date_to`, `machine_no`,
+  `caliber` filtreleriyle KPI kartlarını döner:
+  - **Ortalama & Toplam Üretim**: toplam miktar, lot sayısı, aktif makine
+    sayısı, makine başına ortalama üretim.
+  - **Fire/Iskarta Analizi**: toplam fire adedi, ağırlıklı toplam fire oranı
+    (%), lot başına ortalama fire oranı (%), hata oranı en yüksek ilk 3
+    makine.
+  - **Çevresel Koşul Ortalamaları**: OCR ile okunan evraklardan derlenen
+    ortalama sıcaklık (°C) / nem (%) ve örnek sayıları.
+  - **Duruş/Operatör Notu Özeti**: en sık tekrar eden notlar (frekans
+    sayımı) ve en son eklenen operatör notları (operatör adıyla birlikte).
+- `GET /api/v1/dashboard/machine-stats?granularity=daily|weekly|monthly` —
+  makine bazlı, seçilen dönem granülerliğinde üretim/fire kıyaslaması.
+- `GET /api/v1/dashboard/export-consolidated-report?format=xlsx|pdf` —
+  yukarıdaki tüm özetleri ve makine kıyaslamasını tek dosyada indirir:
+  - `.xlsx`: çok sayfalı workbook (KPI özeti, en çok hata veren makineler,
+    sık duruş nedenleri, son notlar, makine istatistikleri) + gömülü bir
+    çubuk grafik (openpyxl native chart).
+  - `.pdf`: `reportlab` ile üretilen, tablo tabanlı özet rapor.
+
+## Web Arayüzü (Yönetici Admin Paneli)
+
+`app/static/dashboard/` altında, build adımı gerektirmeyen (Tailwind CDN +
+vanilla JS), lacivert-turkuaz temalı responsive bir admin paneli bulunur.
+Uygulama ayağa kalktığında **`http://localhost:8000/dashboard/`** adresinden
+erişilebilir (kök `/` bu adrese yönlendirir).
+
+- **Giriş ekranı**: kullanıcı adı/şifre ile `/api/v1/auth/login`'e bağlanır,
+  JWT `localStorage`'da saklanır ve tüm API isteklerine otomatik eklenir.
+- **Sol menü**: Genel Bakış, Lot Üretim, Evrak Yükle (OCR), Excel İşlemleri,
+  Makine Analitiği, Kalite Kontrol.
+- **Üst kısım**: canlı KPI kartları (Toplam Üretim, Ortalama Fire Oranı %,
+  Ortalama Nem/Sıcaklık, Aktif Makineler) + tarih/makine filtreleri.
+- **Orta kısım**: makine performans tablosu + Chart.js ile makine bazlı
+  üretim karşılaştırma grafiği, dolum/duruş kağıdı için sürükle-bırak (drag
+  & drop) evrak yükleme alanı, lot üretim/listeleme formu, toplu Excel
+  içe/dışa aktarma ve kalite kontrol onay/red kuyruğu.
+- Dashboard KPI'ları ve makine analitiği yalnızca Admin/Merkez rolüne
+  açıktır; diğer roller giriş yapabilir ancak bu veriler için "yetkiniz
+  yok" durumunu görür (backend zaten 403 döner, arayüz bunu zarifçe ele
+  alır).
+
+> Not: Bu panel, ayrı bir build sistemi (npm/webpack) gerektirmeyen, tek
+> sayfalık statik bir istemcidir. Kurumsal ölçekte bir SPA framework'üne
+> (React/Vue) geçiş yapılmak istenirse, mevcut API sözleşmesi (OpenAPI şeması
+> `/api/v1/docs`) değişmeden kullanılabilir.
+
+## Kurulum
+
+1. Sanal ortam oluşturup bağımlılıkları kurun:
+
+   ```bash
+   python -m venv venv
+   venv\Scripts\activate        # Windows
+   pip install -r requirements.txt
+   ```
+
+2. `.env.example` dosyasını `.env` olarak kopyalayıp PostgreSQL bağlantı
+   bilgilerinizi girin. AI destekli evrak okuma (OCR) özelliğini
+   kullanacaksanız `OCR_PROVIDER` (`openai` veya `gemini`) ile birlikte
+   `OPENAI_API_KEY` veya `GEMINI_API_KEY` değerini de doldurun:
+
+   ```bash
+   copy .env.example .env
+   ```
+
+3. PostgreSQL üzerinde veritabanını oluşturun (örn. `medefence_crm`) ve
+   migration'ları uygulayın:
+
+   ```bash
+   alembic upgrade head
+   ```
+
+4. Uygulamayı geliştirme modunda başlatın:
+
+   ```bash
+   uvicorn app.main:app --reload
+   ```
+
+5. API dokümantasyonuna göz atın: `http://localhost:8000/api/v1/docs`
+
+6. İlk Admin kullanıcısını oluşturun (bkz. yukarıdaki "Kimlik Doğrulama"
+   bölümü) ve `/api/v1/auth/login` ile giriş yaparak token alın.
+
+7. Yönetici admin paneline göz atın: `http://localhost:8000/dashboard/`
+   (oluşturduğunuz kullanıcıyla doğrudan panel üzerinden giriş yapabilirsiniz).
+
+## Testleri Çalıştırma
+
+Test bağımlılıkları (`pytest`, `httpx`) `requirements-dev.txt` içindedir ve
+gerçek bir veritabanı gerektirmeden SQLite in-memory üzerinde çalışır:
+
+```bash
+pip install -r requirements-dev.txt
+pytest -v
+```
+
+> Not: `lot_service` içindeki `SELECT ... FOR UPDATE` satır kilidi
+> PostgreSQL'e özgü gerçek eşzamanlılık garantisi sağlar. Testler iş
+> mantığının doğruluğunu tek-thread senaryolarında doğrular; üretime almadan
+> önce gerçek eşzamanlılık davranışının PostgreSQL üzerinde bir yük testiyle
+> de doğrulanması önerilir.
+
+> Not: OCR testleri gerçek bir GPT-4o/Gemini API çağrısı yapmaz.
+> `app/services/ocr_service.get_ocr_provider` FastAPI dependency'si,
+> `app.dependency_overrides` ile sahte (fake) bir sağlayıcıya değiştirilerek
+> ağ erişimi olmadan uçtan uca test edilir (bkz. `tests/test_ocr.py`).
+
+Test dosyaları:
+
+- `tests/test_auth.py` — JWT giriş akışı.
+- `tests/test_lots.py` — otomatik lot üretimi, filtreleme, izlenebilirlik.
+- `tests/test_lot_status.py` — durum state machine'i, rol bazlı kalite kararı kısıtı.
+- `tests/test_ocr.py` — AI evrak okuma, alan normalizasyonu, override akışı, hata senaryoları.
+- `tests/test_excel.py` — toplu import (kısmi başarı dahil) ve filtreli export.
+- `tests/test_dashboard.py` — KPI hesaplamaları (üretim/fire/ortam/duruş notları), makine analitiği gruplama, konsolide rapor (xlsx/pdf) üretimi, rol bazlı erişim (yalnızca Admin/Merkez).
+
+## Yeni Migration Oluşturma
+
+Modellerde değişiklik yaptıktan sonra:
+
+```bash
+alembic revision --autogenerate -m "değişiklik açıklaması"
+alembic upgrade head
+```

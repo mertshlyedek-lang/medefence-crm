@@ -1,0 +1,77 @@
+"""
+Uygulama genelinde kullanılan ayarlar (settings).
+
+Değerler önce ortam değişkenlerinden, bulunamazsa proje kök dizinindeki
+`.env` dosyasından okunur. Bkz. `.env.example`.
+"""
+from functools import lru_cache
+from typing import List
+
+from pydantic import PostgresDsn, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
+
+    # Genel
+    PROJECT_NAME: str = "Medefence CRM & MES"
+    API_V1_STR: str = "/api/v1"
+    ENVIRONMENT: str = "development"
+    DEBUG: bool = True
+
+    # Güvenlik
+    SECRET_KEY: str = "CHANGE_ME_TO_A_RANDOM_SECRET_KEY"
+    ALGORITHM: str = "HS256"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+
+    # PostgreSQL
+    POSTGRES_SERVER: str = "localhost"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_USER: str = "medefence"
+    POSTGRES_PASSWORD: str = "changeme"
+    POSTGRES_DB: str = "medefence_crm"
+
+    # CORS
+    BACKEND_CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:5173"]
+
+    # AI destekli evrak okuma (OCR)
+    OCR_PROVIDER: str = "openai"  # "openai" (GPT-4o Vision) | "gemini"
+    OCR_MODEL: str | None = None  # boş bırakılırsa sağlayıcının varsayılan modeli kullanılır
+    OPENAI_API_KEY: str | None = None
+    GEMINI_API_KEY: str | None = None
+    MAX_UPLOAD_SIZE_MB: int = 15
+
+    @field_validator("BACKEND_CORS_ORIGINS", mode="before")
+    @classmethod
+    def assemble_cors_origins(cls, v: str | List[str]) -> List[str] | str:
+        if isinstance(v, str) and not v.startswith("["):
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
+        return v
+
+    @property
+    def SQLALCHEMY_DATABASE_URI(self) -> str:
+        return str(
+            PostgresDsn.build(
+                scheme="postgresql+psycopg2",
+                username=self.POSTGRES_USER,
+                password=self.POSTGRES_PASSWORD,
+                host=self.POSTGRES_SERVER,
+                port=self.POSTGRES_PORT,
+                path=self.POSTGRES_DB,
+            )
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Settings nesnesini önbelleğe alarak tekil (singleton) şekilde döndürür."""
+    return Settings()
+
+
+settings = get_settings()

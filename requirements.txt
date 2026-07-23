@@ -1,0 +1,24 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10
+alembic==1.14.0
+pydantic==2.10.4
+pydantic-settings==2.7.1
+email-validator==2.2.0
+python-dotenv==1.0.1
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+# passlib 1.7.4'ün bcrypt sürüm algılama mantığı, bcrypt>=4.1 ile uyumsuzdur
+# (72 byte sınırı kontrolünde ValueError fırlatır). Uyumlu sürüme sabitlendi.
+bcrypt==4.0.1
+python-multipart==0.0.20
+openpyxl==3.1.5
+pandas==2.2.3
+
+# AI destekli evrak okuma (OCR) sağlayıcıları
+openai==1.59.6
+google-generativeai==0.8.3
+
+# Yönetici dashboard'u - konsolide PDF raporu
+reportlab==4.2.5
