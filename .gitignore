@@ -29,5 +29,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Alembic
+# SQLite (fallback veritabanı, geliştirme/test amaçlı)
 *.sqlite3
+sql_app.db
+*.db

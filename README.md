@@ -174,6 +174,33 @@ Excel import/export geçmişi (audit trail).
   Bu varsayılan değerler `.env` üzerinden özelleştirilebilir; **üretimde ilk
   girişten hemen sonra şifrenin değiştirilmesi şiddetle önerilir.**
 
+## Veritabanı Bağlantısı ve Render Dağıtımı
+
+`app/core/config.py` içindeki `SQLALCHEMY_DATABASE_URI`, aşağıdaki öncelik
+sırasına göre etkin bağlantı dizesini belirler (uygulama hiçbir koşulda
+başlangıçta çökmez):
+
+1. **`DATABASE_URL`** ortam değişkeni ayarlıysa kullanılır (Render'ın
+   yönetilen Postgres eklentisi bağlıysa otomatik enjekte eder). Eski
+   `postgres://` şeması, SQLAlchemy/psycopg2 uyumluluğu için otomatik olarak
+   `postgresql://` şemasına çevrilir.
+2. `DATABASE_URL` yoksa ama `POSTGRES_SERVER` açıkça ayarlanmışsa (yerel
+   geliştirme / docker-compose), `POSTGRES_*` parçalarından bir bağlantı
+   dizesi kurulur.
+3. Hiçbiri ayarlanmamışsa, uygulama otomatik olarak yerel bir SQLite
+   veritabanına (`sqlite:///./sql_app.db`) düşer. Bu, örn. Render'da
+   `DATABASE_URL` yanlışlıkla ayarlanmamışsa uygulamanın "relation does not
+   exist" / bağlantı hatasıyla çökmesini önler; ancak SQLite modu **kalıcı
+   veri saklama için önerilmez** (Render'ın dosya sistemi ephemeral'dır).
+
+Ayrıca `app/main.py` içindeki `lifespan`, her başlangıçta
+`Base.metadata.create_all(...)` çağırarak eksik tabloları otomatik oluşturur
+(idempotenttir, var olan tabloları etkilemez) — bu sayede Alembic
+migrasyonları ayrıca çalıştırılmamış bir ortamda da uygulama
+"relation/table does not exist" hatası vermeden ayağa kalkar. Üretimde asıl
+şema değişiklik yönetimi için yine `alembic upgrade head` kullanılması
+önerilir; `create_all` sadece bir güvenlik ağıdır.
+
 ## Otomatik Lot Üretim Motoru
 
 `POST /api/v1/lots/generate` (yalnızca Admin/Merkez/Fabrika rolleri) çağrıldığında:

@@ -4,11 +4,14 @@ Uygulama genelinde kullanılan ayarlar (settings).
 Değerler önce ortam değişkenlerinden, bulunamazsa proje kök dizinindeki
 `.env` dosyasından okunur. Bkz. `.env.example`.
 """
+import logging
 from functools import lru_cache
 from typing import List
 
 from pydantic import PostgresDsn, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+logger = logging.getLogger(__name__)
 
 
 class Settings(BaseSettings):
@@ -31,11 +34,25 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
     # PostgreSQL
-    POSTGRES_SERVER: str = "localhost"
+    # `DATABASE_URL`: Render (ve Heroku benzeri PaaS'lar) tarafından yönetilen
+    # Postgres eklentisi bağlıysa otomatik olarak enjekte edilen tam bağlantı
+    # dizesi (örn. "postgres://user:pass@host:5432/db"). Ayarlanmışsa
+    # `POSTGRES_*` alanlarının önüne geçer; bkz. `SQLALCHEMY_DATABASE_URI`.
+    DATABASE_URL: str | None = None
+    # Aşağıdaki `POSTGRES_*` alanları, `DATABASE_URL` ayarlanmadığında ve
+    # parça parça bir bağlantı kurulmak istendiğinde (örn. yerel geliştirme,
+    # docker-compose) kullanılır. `POSTGRES_SERVER` boş bırakılırsa (varsayılan)
+    # ve `DATABASE_URL` de yoksa, uygulama çökmemek için otomatik olarak yerel
+    # bir SQLite veritabanına düşer.
+    POSTGRES_SERVER: str = ""
     POSTGRES_PORT: int = 5432
     POSTGRES_USER: str = "medefence"
     POSTGRES_PASSWORD: str = "changeme"
     POSTGRES_DB: str = "medefence_crm"
+
+    # `DATABASE_URL`/`POSTGRES_*` hiçbiri ayarlanmadığında kullanılacak
+    # yerel SQLite dosya yolu (bağlantı dizesi olarak).
+    SQLITE_FALLBACK_URL: str = "sqlite:///./sql_app.db"
 
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://localhost:5173"]
@@ -63,16 +80,47 @@ class Settings(BaseSettings):
 
     @property
     def SQLALCHEMY_DATABASE_URI(self) -> str:
-        return str(
-            PostgresDsn.build(
-                scheme="postgresql+psycopg2",
-                username=self.POSTGRES_USER,
-                password=self.POSTGRES_PASSWORD,
-                host=self.POSTGRES_SERVER,
-                port=self.POSTGRES_PORT,
-                path=self.POSTGRES_DB,
+        """Etkin SQLAlchemy bağlantı dizesini, aşağıdaki öncelik sırasına
+        göre üretir; hiçbir DB ayarlanmamışsa uygulama çökmesin diye SQLite'a
+        güvenli bir şekilde düşer:
+
+        1. `DATABASE_URL` ayarlıysa (Render vb.) onu kullanır. Eski
+           `postgres://` şeması, SQLAlchemy 1.4+/psycopg2 ile uyumlu olan
+           `postgresql://` şemasına otomatik çevrilir.
+        2. `DATABASE_URL` yoksa ama `POSTGRES_SERVER` açıkça ayarlanmışsa
+           (yerel geliştirme / docker-compose), `POSTGRES_*` parçalarından
+           bir bağlantı dizesi kurar.
+        3. Hiçbiri ayarlanmamışsa `SQLITE_FALLBACK_URL`'e düşer.
+        """
+        if self.DATABASE_URL:
+            url = self.DATABASE_URL
+            if url.startswith("postgres://"):
+                url = url.replace("postgres://", "postgresql://", 1)
+                logger.warning(
+                    "DATABASE_URL 'postgres://' şemasıyla ayarlanmış; "
+                    "SQLAlchemy uyumluluğu için 'postgresql://' olarak düzeltildi."
+                )
+            return url
+
+        if self.POSTGRES_SERVER:
+            return str(
+                PostgresDsn.build(
+                    scheme="postgresql+psycopg2",
+                    username=self.POSTGRES_USER,
+                    password=self.POSTGRES_PASSWORD,
+                    host=self.POSTGRES_SERVER,
+                    port=self.POSTGRES_PORT,
+                    path=self.POSTGRES_DB,
+                )
             )
+
+        logger.warning(
+            "Ne DATABASE_URL ne de POSTGRES_SERVER ayarlanmış; uygulama "
+            "çökmemesi için yerel SQLite veritabanına (%s) düşülüyor. "
+            "Üretimde bu genellikle yanlış bir yapılandırmaya işaret eder.",
+            self.SQLITE_FALLBACK_URL,
         )
+        return self.SQLITE_FALLBACK_URL
 
 
 @lru_cache

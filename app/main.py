@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.api import api_router
 from app.core.config import settings
+from app.db.base import Base
 from app.db.session import get_db
 from app.services.user_service import seed_default_admin
 
@@ -19,17 +20,31 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Uygulama başlangıcında (startup) veritabanında hiç kullanıcı yoksa
-    (örn. Render'da sıfırdan oluşturulan bir veritabanı) giriş yapılabilmesi
-    için varsayılan bir Admin kullanıcısını otomatik (auto-seed) oluşturur.
+    """Uygulama başlangıcında (startup):
 
-    `get_db` bağımlılığı üzerinden (varsa test/override session'ı da dahil
-    olmak üzere) bir oturum alınır, böylece testlerde gerçek PostgreSQL'e
-    bağlanmaya çalışılmaz.
+    1. `Base.metadata.create_all(...)` ile eksik olan tüm
+       veritabanı tabloları otomatik oluşturulur (idempotenttir; zaten var
+       olan tabloları/tipleri tekrar oluşturmaya çalışmaz). Bu, Alembic
+       migrasyonlarının ayrıca çalıştırılmadığı ortamlarda (örn. Render'da
+       `alembic upgrade head` build adımına eklenmemişse) uygulamanın
+       "relation does not exist" hatasıyla çökmesini önler.
+    2. Veritabanında hiç kullanıcı yoksa (örn. sıfırdan oluşturulan bir
+       veritabanı) giriş yapılabilmesi için varsayılan bir Admin
+       kullanıcısı otomatik (auto-seed) oluşturulur.
+
+    Her iki adım da `get_db` bağımlılığı üzerinden (varsa test/override
+    session'ı da dahil olmak üzere) alınan bir oturumla çalışır, böylece
+    testlerde gerçek PostgreSQL'e bağlanmaya çalışılmaz; `create_all` de
+    aynı oturumun bağlı olduğu engine üzerinden (`db.get_bind()`) çalıştırılır.
     """
     db_dependency = app.dependency_overrides.get(get_db, get_db)
     db_generator = db_dependency()
     db = next(db_generator)
+    try:
+        Base.metadata.create_all(bind=db.get_bind())
+    except Exception:  # pragma: no cover - beklenmedik DB hatalarında uygulamayı düşürme
+        logger.exception("Veritabanı tabloları oluşturulurken hata oluştu.")
+
     try:
         seed_default_admin(db)
     except Exception:  # pragma: no cover - beklenmedik DB hatalarında uygulamayı düşürme
