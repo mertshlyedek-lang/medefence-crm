@@ -47,6 +47,13 @@ class Settings(BaseSettings):
     GEMINI_API_KEY: str | None = None
     MAX_UPLOAD_SIZE_MB: int = 15
 
+    # Uygulama ilk (boş veritabanıyla) başladığında otomatik oluşturulan
+    # varsayılan Admin kullanıcısı (örn. Render'da ilk deploy sonrası giriş yapabilmek için).
+    DEFAULT_ADMIN_USERNAME: str = "admin"
+    DEFAULT_ADMIN_EMAIL: str = "admin@medefence.com"
+    DEFAULT_ADMIN_PASSWORD: str = "admin123"
+    DEFAULT_ADMIN_FULL_NAME: str = "Sistem Yöneticisi"
+
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
     def assemble_cors_origins(cls, v: str | List[str]) -> List[str] | str:

@@ -162,6 +162,18 @@ Excel import/export geçmişi (audit trail).
   python scripts/create_initial_admin.py --username admin --password "GucluBirSifre123!" --full-name "Sistem Yöneticisi"
   ```
 
+- **Otomatik varsayılan Admin (auto-seed):** Uygulama her başladığında
+  (`app/main.py` içindeki `lifespan`), veritabanında `DEFAULT_ADMIN_EMAIL`
+  (varsayılan: `admin@medefence.com`) e-postasına veya `DEFAULT_ADMIN_USERNAME`
+  (varsayılan: `admin`) kullanıcı adına sahip bir kullanıcı olup olmadığını
+  kontrol eder. Yoksa `DEFAULT_ADMIN_PASSWORD` (varsayılan: `admin123`) şifresiyle
+  otomatik bir Admin kullanıcısı oluşturur. Bu sayede Render gibi platformlarda
+  sıfırdan oluşturulan bir veritabanıyla yapılan ilk deploy'da giriş yapılamama
+  sorunu yaşanmaz. İşlem idempotenttir (uygulama her yeniden başladığında
+  tekrar çalışsa da kullanıcıyı ikinci kez oluşturmaz veya var olanı ezmez).
+  Bu varsayılan değerler `.env` üzerinden özelleştirilebilir; **üretimde ilk
+  girişten hemen sonra şifrenin değiştirilmesi şiddetle önerilir.**
+
 ## Otomatik Lot Üretim Motoru
 
 `POST /api/v1/lots/generate` (yalnızca Admin/Merkez/Fabrika rolleri) çağrıldığında:
