@@ -74,23 +74,95 @@ class OpenAIVisionProvider:
         return response.choices[0].message.content or "{}"
 
 
+_GEMINI_REST_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
+_GEMINI_REST_TIMEOUT_SECONDS = 90
+
+
 class GeminiVisionProvider:
-    """Google Gemini (Vision) tabanlı OCR sağlayıcısı."""
+    """Google Gemini (Vision) tabanlı OCR sağlayıcısı.
+
+    Bilinçli tasarım kararı: `google-generativeai` SDK'sı (gRPC tabanlı)
+    yerine Gemini REST API'sine (`generativelanguage.googleapis.com`)
+    doğrudan `requests` ile HTTP POST isteği atılır. SDK'nın gRPC istemcisi
+    bazı barındırma (hosting) bölgelerinden (örn. Render'ın bazı bölge
+    sunucuları) `google.api_core.exceptions.FailedPrecondition: 400 User
+    location is not supported for the API use` hatası veriyordu; REST
+    API'ye geçmek bu gRPC/SDK kaynaklı bölge kısıtlamasını tamamen ortadan
+    kaldırır (REST API, standart HTTPS istekleri olarak farklı bölge
+    kontrollerine tabidir ve SDK'nın gRPC istemcisindeki bölge tespiti bu
+    yolla devre dışı kalır).
+    """
 
     def __init__(self, api_key: str, model: str = "gemini-flash-latest") -> None:
         self._api_key = api_key
         self._model = model
 
     def extract(self, *, image_bytes: bytes, mime_type: str, prompt: str) -> str:
-        import google.generativeai as genai  # gecikmeli import
+        import requests
 
-        genai.configure(api_key=self._api_key)
-        model = genai.GenerativeModel(self._model)
-        response = model.generate_content(
-            [prompt, {"mime_type": mime_type, "data": image_bytes}],
-            generation_config={"response_mime_type": "application/json"},
-        )
-        return response.text or "{}"
+        url = f"{_GEMINI_REST_BASE_URL}/{self._model}:generateContent"
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {
+                            "inline_data": {
+                                "mime_type": mime_type,
+                                "data": base64.b64encode(image_bytes).decode("utf-8"),
+                            }
+                        },
+                    ]
+                }
+            ],
+            "generationConfig": {"response_mime_type": "application/json"},
+        }
+
+        try:
+            response = requests.post(
+                url,
+                params={"key": self._api_key},
+                json=payload,
+                timeout=_GEMINI_REST_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException as exc:
+            raise OCRExtractionError(
+                f"Gemini REST API'sine istek gönderilemedi: {exc}"
+            ) from exc
+
+        if response.status_code != 200:
+            # Google, hata gövdesini genellikle {"error": {"message": ...}} olarak döner.
+            detail = response.text
+            try:
+                detail = response.json().get("error", {}).get("message", detail)
+            except (ValueError, AttributeError):
+                pass
+            raise OCRExtractionError(
+                f"Gemini REST API hata döndürdü (HTTP {response.status_code}): {detail}"
+            )
+
+        return self._parse_response_text(response)
+
+    @staticmethod
+    def _parse_response_text(response: "requests.Response") -> str:
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise OCRExtractionError(
+                f"Gemini REST API yanıtı geçerli bir JSON değil: {exc}"
+            ) from exc
+
+        candidates = data.get("candidates") or []
+        if not candidates:
+            block_reason = (data.get("promptFeedback") or {}).get("blockReason")
+            reason_note = f" (blockReason: {block_reason})" if block_reason else ""
+            raise OCRExtractionError(
+                f"Gemini REST API yanıtında 'candidates' bulunamadı{reason_note}."
+            )
+
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        text = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+        return text or "{}"
 
 
 def get_ocr_provider() -> OCRProvider:

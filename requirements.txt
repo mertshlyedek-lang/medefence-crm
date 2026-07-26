@@ -18,7 +18,12 @@ pandas==2.2.3
 
 # AI destekli evrak okuma (OCR) sağlayıcıları
 openai==1.59.6
-google-generativeai==0.8.3
+# Not: Gemini için resmi google-generativeai SDK'sı KASITLI OLARAK
+# kullanılmıyor. SDK'nın gRPC istemcisi bazı barındırma bölgelerinden
+# (örn. Render) "User location is not supported for the API use" hatası
+# veriyordu; bunun yerine app/services/ocr_service.py, Gemini REST API'sine
+# doğrudan `requests` ile HTTP POST isteği atar (bkz. GeminiVisionProvider).
+requests==2.34.2
 
 # Yönetici dashboard'u - konsolide PDF raporu
 reportlab==4.2.5

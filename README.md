@@ -321,6 +321,21 @@ her adımın kendi API endpoint'i vardır:
    - `app/services/ocr_service.py`, `.env` içindeki `OCR_PROVIDER` ayarına
      (`openai` veya `gemini`) göre ilgili sağlayıcıyı seçer ve görseli
      base64/inline olarak modele gönderir.
+   - **Gemini entegrasyonu, resmi `google-generativeai` SDK'sı yerine
+     Gemini REST API'sine (`generativelanguage.googleapis.com`) doğrudan
+     `requests` ile HTTP POST isteği atarak çalışır** (bkz.
+     `GeminiVisionProvider`). Bunun nedeni: SDK'nın gRPC istemcisi bazı
+     barındırma bölgelerinden (örn. Render) `google.api_core.exceptions.
+     FailedPrecondition: 400 User location is not supported for the API
+     use` hatası veriyordu; REST API standart HTTPS istekleri kullandığı
+     için bu SDK/gRPC kaynaklı bölge kısıtlamasına hiç takılmaz. Görsel,
+     istek gövdesinde `contents[].parts[].inline_data.data` alanına
+     base64 olarak; prompt ise aynı `parts` listesindeki bir `text`
+     alanına yerleştirilir. Gelen JSON yanıtı (`candidates[0].content.
+     parts[].text`) güvenli biçimde ayrıştırılır; HTTP hatası, ağ hatası,
+     boş `candidates` (örn. güvenlik filtresine takılma) veya geçersiz
+     JSON gibi tüm durumlar anlaşılır bir `OCRExtractionError`'a
+     çevrilir (uçtan uca `502 Bad Gateway` olarak döner, kod çökmez).
    - Türkçe bir prompt ile modelden **sadece JSON** yanıt istenir: makine
      no, vardiya, tarih, kalibre, miktar, fire/ıskarta adedi, **revizyon
      no**, barut/kapsül lot no'ları, ortam sıcaklık/nem değerleri, operatör
@@ -654,6 +669,7 @@ Test dosyaları:
 - `tests/test_lots.py` — otomatik lot üretimi, filtreleme, izlenebilirlik.
 - `tests/test_lot_status.py` — durum state machine'i, rol bazlı kalite kararı kısıtı.
 - `tests/test_ocr.py` — AI evrak okuma, alan normalizasyonu, 3 adımlı `/extract` + `/finalize` akışı, override akışı, hata senaryoları.
+- `tests/test_gemini_rest_provider.py` — `GeminiVisionProvider`'ın SDK kullanmadan doğrudan Gemini REST API'sine (`requests` ile) doğru payload'la istek attığını, başarılı yanıtı ayrıştırdığını ve HTTP hatası/ağ hatası/boş `candidates`/geçersiz JSON durumlarında anlaşılır bir `OCRExtractionError` fırlattığını doğrular (ağ çağrısı mock'lanır).
 - `tests/test_excel.py` — toplu import (kısmi başarı dahil) ve filtreli export.
 - `tests/test_dashboard.py` — KPI hesaplamaları (üretim/fire/ortam/duruş notları), makine analitiği gruplama, konsolide rapor (xlsx/pdf) üretimi, rol bazlı erişim (yalnızca Admin/Merkez).
 - `tests/test_revision_number.py` — Revizyon No / Revizyon Sayısı alanının lot numarasına yansıması, veritabanına kaydı ve izlenebilirlik/liste yanıtlarında görünmesi.
