@@ -284,7 +284,8 @@ document.getElementById("lot-generate-form").addEventListener("submit", async (e
   e.preventDefault();
   const resultEl = document.getElementById("lot-generate-result");
   resultEl.textContent = "Gönderiliyor...";
-  resultEl.className = "text-sm mt-3 text-slate-500";
+  resultEl.className = "text-sm text-slate-500";
+  document.getElementById("lot-generate-print-btn").classList.add("hidden");
   try {
     const payload = {
       caliber: document.getElementById("lot-caliber").value,
@@ -300,17 +301,21 @@ document.getElementById("lot-generate-form").addEventListener("submit", async (e
     });
     const lot = await res.json();
     resultEl.textContent = `✔ Lot üretildi: ${lot.lot_number}`;
-    resultEl.className = "text-sm mt-3 text-emerald-600 font-semibold";
+    resultEl.className = "text-sm text-emerald-600 font-semibold";
+    const printBtn = document.getElementById("lot-generate-print-btn");
+    printBtn.classList.remove("hidden");
+    printBtn.onclick = () => printLotLabel(lot.lot_number);
     loadLots();
   } catch (err) {
     resultEl.textContent = `✖ ${err.message}`;
-    resultEl.className = "text-sm mt-3 text-rose-600 font-semibold";
+    resultEl.className = "text-sm text-rose-600 font-semibold";
+    document.getElementById("lot-generate-print-btn").classList.add("hidden");
   }
 });
 
 async function loadLots() {
   const tbody = document.getElementById("lots-table-body");
-  tbody.innerHTML = `<tr><td class="py-3 text-slate-400" colspan="10">Yükleniyor...</td></tr>`;
+  tbody.innerHTML = `<tr><td class="py-3 text-slate-400" colspan="11">Yükleniyor...</td></tr>`;
   try {
     const res = await apiFetch(`/lots/?${currentFilters().toString()}&limit=100`);
     const lots = await res.json();
@@ -327,12 +332,13 @@ async function loadLots() {
             <td>${lot.defect_quantity.toLocaleString("tr-TR")}</td>
             <td><span class="status-pill status-${lot.status}">${lot.status}</span></td>
             <td class="text-xs text-slate-400">${lot.source}</td>
+            <td><button class="btn-secondary" onclick="printLotLabel('${lot.lot_number}')">🏷️</button></td>
             <td>${renderStatusActions(lot)}</td>
           </tr>`
         )
-        .join("") || `<tr><td class="py-3 text-slate-400" colspan="10">Kayıt bulunamadı</td></tr>`;
+        .join("") || `<tr><td class="py-3 text-slate-400" colspan="11">Kayıt bulunamadı</td></tr>`;
   } catch (err) {
-    tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="10">${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="11">${err.message}</td></tr>`;
   }
 }
 
@@ -345,6 +351,105 @@ function renderStatusActions(lot) {
     <option value="reddedildi">→ Reddedildi</option>
     <option value="sevk_edildi">→ Sevk Edildi</option>
   </select>`;
+}
+
+// ---------------------------------------------------------------------
+// Koli Etiketi Yazdırma (Barkod / QR)
+//
+// Not: Paletleme modülündeki koli okutma mantığı, okutulan barkodu
+// DOĞRUDAN bir Lot Numarasıyla eşleştirir (ayrı bir "koli kimliği" kaydı
+// yoktur). Bu yüzden bir lota ait tüm kolilerin etiketi birebir aynı
+// görseldir; kaç kopya basılacağı burada, yazdırma önizlemesinde seçilir.
+// ---------------------------------------------------------------------
+async function printLotLabel(lotNumber) {
+  try {
+    const [code128Blob, qrBlob] = await Promise.all([
+      apiFetch(`/lots/${encodeURIComponent(lotNumber)}/barcode?format=code128`).then((r) => r.blob()),
+      apiFetch(`/lots/${encodeURIComponent(lotNumber)}/barcode?format=qr`).then((r) => r.blob()),
+    ]);
+    openLabelPrintWindow(lotNumber, {
+      code128: URL.createObjectURL(code128Blob),
+      qr: URL.createObjectURL(qrBlob),
+    });
+  } catch (err) {
+    alert(`Etiket oluşturulamadı: ${err.message}`);
+  }
+}
+
+function openLabelPrintWindow(lotNumber, imageUrls) {
+  const printWindow = window.open("", "_blank", "width=480,height=680");
+  if (!printWindow) {
+    alert("Yazdırma penceresi açılamadı. Lütfen tarayıcınızın pop-up engelleyicisini kontrol edin.");
+    return;
+  }
+  const safeLotNumber = escapeHtml(lotNumber);
+  printWindow.document.write(`<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8" />
+<title>${safeLotNumber} — Koli Etiketi</title>
+<style>
+  body { font-family: system-ui, sans-serif; text-align: center; padding: 16px; color: #0f172a; }
+  h1 { font-size: 1rem; margin-bottom: 4px; }
+  p.hint { font-size: 0.8rem; color: #64748b; margin-top: 0; }
+  .controls { margin: 16px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; }
+  .controls label { font-size: 0.85rem; }
+  .controls input[type="number"] { width: 64px; text-align: center; padding: 4px; }
+  .controls select, .controls input, .controls button { font-size: 0.85rem; padding: 6px 10px; border-radius: 6px; border: 1px solid #cbd5e1; }
+  .controls button { background: #0f172a; color: #fff; border: none; cursor: pointer; }
+  .label-grid { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
+  .label-item { border: 1px dashed #94a3b8; border-radius: 8px; padding: 10px; }
+  .label-item img { display: block; max-width: 260px; max-height: 140px; margin: 0 auto; }
+  .label-item .caption { font-size: 0.7rem; color: #64748b; margin-top: 4px; }
+  @media print {
+    .controls { display: none; }
+    .label-item { border: none; page-break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+  <h1>Koli Etiketi: ${safeLotNumber}</h1>
+  <p class="hint">Koli okutma sistemi bu barkod/QR'ı doğrudan Lot Numarası olarak tanır.</p>
+  <div class="controls">
+    <label>Tür:
+      <select id="symbology-select">
+        <option value="code128">Barkod (Code128 — el tipi okuyucu)</option>
+        <option value="qr">QR Kod (kamera ile okutma)</option>
+      </select>
+    </label>
+    <label>Kopya sayısı: <input id="copy-count" type="number" min="1" max="200" value="1" /></label>
+    <button id="update-btn">Güncelle</button>
+    <button id="print-btn">🖨️ Yazdır</button>
+  </div>
+  <div id="label-grid" class="label-grid"></div>
+  <script>
+    const IMAGE_URLS = ${JSON.stringify(imageUrls)};
+    function renderLabels() {
+      const symbology = document.getElementById('symbology-select').value;
+      const count = Math.max(1, Math.min(200, Number(document.getElementById('copy-count').value || 1)));
+      const grid = document.getElementById('label-grid');
+      grid.innerHTML = '';
+      for (let i = 0; i < count; i++) {
+        const item = document.createElement('div');
+        item.className = 'label-item';
+        const img = document.createElement('img');
+        img.src = IMAGE_URLS[symbology];
+        const caption = document.createElement('div');
+        caption.className = 'caption';
+        caption.textContent = ${JSON.stringify(lotNumber)};
+        item.appendChild(img);
+        item.appendChild(caption);
+        grid.appendChild(item);
+      }
+    }
+    document.getElementById('update-btn').addEventListener('click', renderLabels);
+    document.getElementById('symbology-select').addEventListener('change', renderLabels);
+    document.getElementById('print-btn').addEventListener('click', () => window.print());
+    renderLabels();
+  </script>
+</body>
+</html>`);
+  printWindow.document.close();
 }
 
 async function updateLotStatus(lotNumber, newStatus) {

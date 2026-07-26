@@ -6,10 +6,15 @@
 - `GET /{lot_number}/traceability` : Bir lotun geriye dönük tam künyesi.
 - `PATCH /{lot_number}/status` : Kalite kontrol onay/red ve üretim akışı
                        durum güncellemesi.
+- `GET /{lot_number}/barcode` : Koli etiketi için basılabilir barkod/QR
+                       görseli (bkz. Paletleme modülü — koli barkodu
+                       doğrudan Lot Numarasıdır).
 """
+import io
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_active_user, require_lot_operator
@@ -22,7 +27,8 @@ from app.schemas.lot import (
     LotStatusUpdateRequest,
     LotTraceabilityRead,
 )
-from app.services import lot_service
+from app.services import barcode_service, lot_service
+from app.services.barcode_service import UnsupportedBarcodeSymbologyError
 from app.services.lot_service import (
     InsufficientRoleForTransitionError,
     InvalidMachineNoError,
@@ -143,3 +149,39 @@ def update_lot_status(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except InsufficientRoleForTransitionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.get(
+    "/{lot_number}/barcode",
+    summary="Koli etiketi için basılabilir barkod/QR görseli (.png) döner",
+)
+def get_lot_barcode(
+    lot_number: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user),
+    format: str = Query(  # noqa: A002 - FastAPI query adı olarak 'format' okunaklı
+        default="code128",
+        description="'code128' (el tipi barkod okuyucular için) veya 'qr' (kamera ile okutma için)",
+    ),
+) -> StreamingResponse:
+    """Paletleme modülündeki koli okutma mantığı, okutulan barkodu doğrudan
+    bir Lot Numarasıyla eşleştirir (ayrı bir "koli kimliği" kaydı yoktur).
+    Bu nedenle bir lota ait tüm kolilerin etiketi birebir aynı görseldir;
+    aynı etiketten gerektiği kadar kopya basılır (kopya sayısı istemci
+    tarafında, örn. yazdırma önizlemesinde belirlenir)."""
+    lot = lot_service.get_production_lot_by_number(db, lot_number=lot_number)
+    if lot is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Lot numarası bulunamadı")
+
+    try:
+        image_bytes = barcode_service.generate_lot_label_png(lot.lot_number, symbology=format)
+    except UnsupportedBarcodeSymbologyError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
+
+    return StreamingResponse(
+        io.BytesIO(image_bytes),
+        media_type="image/png",
+        headers={"Content-Disposition": f'inline; filename="{lot.lot_number}_etiket.png"'},
+    )

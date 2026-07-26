@@ -336,6 +336,15 @@ def list_production_lots(
     return list(db.execute(stmt).scalars().all())
 
 
+def get_production_lot_by_number(db: Session, *, lot_number: str) -> ProductionLot | None:
+    """Verilen Lot Numarasına sahip `ProductionLot` kaydını döner (yoksa
+    `None`). Örn. koli etiketi (barkod) üretmeden önce lotun gerçekten var
+    olduğunu doğrulamak için kullanılır."""
+    return db.execute(
+        select(ProductionLot).where(ProductionLot.lot_number == lot_number)
+    ).scalar_one_or_none()
+
+
 def get_lot_traceability(
     db: Session, *, lot_number: str
 ) -> LotTraceabilityRead | None:

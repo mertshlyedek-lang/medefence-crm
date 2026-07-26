@@ -22,3 +22,8 @@ google-generativeai==0.8.3
 
 # Yönetici dashboard'u - konsolide PDF raporu
 reportlab==4.2.5
+
+# Koli etiketi (barkod/QR) üretimi (Paletleme modülü)
+python-barcode==0.15.1
+qrcode==8.0
+Pillow==12.3.0

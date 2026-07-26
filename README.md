@@ -51,6 +51,8 @@ Medefence-crm/
 │       ├── ocr_service.py       # GPT-4o Vision / Gemini tabanlı evrak okuma motoru
 │       ├── excel_service.py     # Excel import/export + excel_logs kaydı
 │       ├── analytics_service.py # Konsolide dashboard özeti + makine analitiği + rapor üretimi
+│       ├── pallet_service.py    # Paletleme: KK iş emri, koli okutma kabul/red mantığı
+│       ├── barcode_service.py   # Koli etiketi (Code128/QR) görsel üretimi
 │       └── user_service.py      # Kullanıcı oluşturma / kimlik doğrulama
 ├── alembic/                     # Veritabanı migration'ları
 │   └── versions/
@@ -481,6 +483,45 @@ gerekir); yanıt her Lot için `scanned_box_count`/`allowed_box_count`/
 `total_required_boxes`/`total_scanned_boxes`/`progress_percent` alanlarını
 içerir.
 
+### Koli Barkodu Tasarımı ve Etiket Yazdırma
+
+**Önemli tasarım kararı:** Sistemde ayrı, benzersiz bir "koli kimliği" /
+koli barkodu kaydı **yoktur**. Saha çalışanının okuttuğu koli barkodu
+**doğrudan Lot Numarası** olarak yorumlanır (bkz.
+`pallet_service._resolve_lot_number_from_barcode`):
+
+1. Önce barkodun tamamı bilinen bir `production_lots.lot_number` ile
+   birebir eşleşiyor mu diye bakılır (koli etiketine doğrudan Lot Numarası
+   basıldıysa — beklenen/önerilen kullanım budur).
+2. Eşleşmezse, barkodun koli bazında eklenmiş benzersiz bir sonek
+   içerdiği varsayılır (örn. `"12Y1260723-B003"`); yaygın ayırıcılarla
+   (`-`, `_`, `#`) **sondan** bölünüp geri kalan önek tekrar bir Lot ile
+   eşleştirilir (Lot numaraları kendi içinde `-R02` gibi revizyon soneki
+   barındırabildiğinden yalnızca son ayırıcıdan bölünür). Bu, ileride
+   koli bazında ek bir sıra numarası eklemek isterseniz de sistemin
+   çalışmaya devam etmesini sağlar.
+
+Aynı lota ait tüm koliler için basılacak etiket **birebir aynı** görseldir
+(Lot Numarasını kodlar); N adet koli için aynı etiketten N kopya basılır.
+
+**Koli etiketi yazdırma/indirme:** `app/services/barcode_service.py` +
+`GET /api/v1/lots/{lot_number}/barcode?format=code128|qr` endpoint'i, bir
+Lot Numarasını kodlayan basılabilir bir etiket görseli (`.png`) üretir:
+
+- `format=code128` (varsayılan): fiziksel USB/Bluetooth el tipi barkod
+  okuyucularla (klavye emülasyonu) uyumlu, alfasayısal Code128 çizgisel
+  barkodu; barkodun altında okunur metin olarak Lot Numarası da basılır.
+- `format=qr`: tablet/telefon kamerasıyla okutmak için QR kod.
+- Salt okunur bir işlem olduğu için tüm roller erişebilir; olmayan bir Lot
+  için `404`, desteklenmeyen bir `format` için `422` döner.
+
+Web arayüzünde Lot Üretim tablosundaki her satırda ve yeni lot
+üretildikten hemen sonra bir **"🏷️ Koli Etiketi Yazdır"** butonu bulunur;
+bu, Code128 ve QR görsellerini önceden getirip yeni bir yazdırma
+penceresinde gösterir — kullanıcı türü (barkod/QR) ve kopya sayısını
+(örn. o lota ait koli adedi kadar) seçip tarayıcının yazdırma diyaloğuyla
+(`window.print()`) doğrudan etiket sayfası basabilir.
+
 ## Web Arayüzü (Yönetici Admin Paneli)
 
 `app/static/dashboard/` altında, build adımı gerektirmeyen (Tailwind CDN +
@@ -617,6 +658,7 @@ Test dosyaları:
 - `tests/test_dashboard.py` — KPI hesaplamaları (üretim/fire/ortam/duruş notları), makine analitiği gruplama, konsolide rapor (xlsx/pdf) üretimi, rol bazlı erişim (yalnızca Admin/Merkez).
 - `tests/test_revision_number.py` — Revizyon No / Revizyon Sayısı alanının lot numarasına yansıması, veritabanına kaydı ve izlenebilirlik/liste yanıtlarında görünmesi.
 - `tests/test_pallets.py` — Paletleme modülü: KK iş emri tanımlama (rol kısıtı, yinelenen palet/lot, bilinmeyen lot doğrulaması), koli okutma (kabul, lot izinsiz, kota aşımı, bilinmeyen barkod, sonek çözümleme), reçete tamamlanınca otomatik bitiş, rol bazlı erişim.
+- `tests/test_barcode.py` — Koli etiketi üretimi: Code128/QR PNG çıktısı, revizyon soneki içeren lot numaraları, bilinmeyen lot (404), desteklenmeyen format (422), rol erişimi.
 - `tests/test_enum_types.py`, `tests/test_config.py`, `tests/test_startup_seed.py` — PostgreSQL enum uyumluluğu, `DATABASE_URL`/SQLite fallback çözümlemesi ve otomatik admin oluşturma regresyon testleri.
 
 ## Yeni Migration Oluşturma

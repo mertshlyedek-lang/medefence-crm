@@ -229,7 +229,10 @@
               </div>
               <button type="submit" class="btn-primary h-[42px] col-span-2 sm:col-span-1">+ Lot Üret</button>
             </form>
-            <p id="lot-generate-result" class="text-sm mt-3"></p>
+            <div class="flex items-center gap-3 mt-3 flex-wrap">
+              <p id="lot-generate-result" class="text-sm"></p>
+              <button id="lot-generate-print-btn" class="btn-secondary hidden">🏷️ Koli Etiketi Yazdır</button>
+            </div>
           </div>
           <div class="panel">
             <div class="flex items-center justify-between mb-3">
@@ -237,10 +240,10 @@
               <button class="btn-secondary" onclick="loadLots()">↻ Yenile</button>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-sm min-w-[820px]">
+              <table class="w-full text-sm min-w-[900px]">
                 <thead><tr class="text-left text-slate-400 text-xs uppercase">
                   <th class="py-1">Lot No</th><th>Rev</th><th>Kalibre</th><th>Makine</th><th>Vardiya</th>
-                  <th>Miktar</th><th>Fire</th><th>Durum</th><th>Kaynak</th><th></th>
+                  <th>Miktar</th><th>Fire</th><th>Durum</th><th>Kaynak</th><th>Etiket</th><th></th>
                 </tr></thead>
                 <tbody id="lots-table-body"></tbody>
               </table>
