@@ -116,6 +116,7 @@ const SECTION_TITLES = {
   excel: "Excel İşlemleri",
   machines: "Makine Analitiği",
   quality: "Kalite Kontrol",
+  pallets: "Paletleme",
 };
 let activeSection = "overview";
 
@@ -155,6 +156,10 @@ function refreshCurrentSection() {
   if (activeSection === "lots") loadLots();
   if (activeSection === "machines") loadMachineStats();
   if (activeSection === "quality") loadQualityQueue();
+  if (activeSection === "pallets") {
+    document.getElementById("pallet-kk-panel").classList.toggle("hidden", !isManagement());
+    loadPalletWorkOrders();
+  }
 }
 
 document.getElementById("apply-filters-btn").addEventListener("click", refreshCurrentSection);
@@ -717,6 +722,279 @@ async function loadQualityQueue() {
         .join("") || `<tr><td class="py-3 text-slate-400" colspan="7">Kalite kontrol bekleyen lot yok</td></tr>`;
   } catch (err) {
     tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="7">${err.message}</td></tr>`;
+  }
+}
+
+// ---------------------------------------------------------------------
+// Paletleme (Palletizing) — KK Palet İş Emri Tanımlama + Saha Çalışanı
+// Dizim Modu (koli barkodu okutma, kabul/red görsel+sesli geri bildirim)
+// ---------------------------------------------------------------------
+const palletState = {
+  workOrders: [],
+  activePalletNumber: null,
+};
+
+function playBeep({ frequency, duration, type = "sine" }) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const oscillator = ctx.createOscillator();
+    const gain = ctx.createGain();
+    oscillator.type = type;
+    oscillator.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.25, ctx.currentTime);
+    oscillator.connect(gain);
+    gain.connect(ctx.destination);
+    oscillator.start();
+    oscillator.stop(ctx.currentTime + duration / 1000);
+    setTimeout(() => ctx.close(), duration + 150);
+  } catch (_) {
+    /* Web Audio API desteklenmiyorsa sessizce yoksay */
+  }
+}
+
+function playAcceptSound() {
+  playBeep({ frequency: 880, duration: 140 });
+}
+
+function playRejectSound() {
+  playBeep({ frequency: 200, duration: 220, type: "square" });
+  setTimeout(() => playBeep({ frequency: 200, duration: 220, type: "square" }), 240);
+}
+
+let palletAllocationRowSeq = 0;
+
+function addPalletAllocationRow(lotNumber = "", boxCount = "") {
+  palletAllocationRowSeq += 1;
+  const rowId = `pallet-row-${palletAllocationRowSeq}`;
+  const row = document.createElement("div");
+  row.id = rowId;
+  row.className = "grid grid-cols-3 gap-2 items-end";
+  row.innerHTML = `
+    <div class="col-span-2">
+      <label class="form-label">Lot Numarası</label>
+      <input class="form-input pallet-row-lot" placeholder="örn. 1Y260723" value="${escapeHtml(lotNumber)}" />
+    </div>
+    <div class="flex gap-1 items-end">
+      <div class="flex-1">
+        <label class="form-label">Koli Adedi</label>
+        <input type="number" min="1" class="form-input pallet-row-count" value="${escapeHtml(String(boxCount))}" />
+      </div>
+      <button type="button" class="btn-secondary shrink-0" aria-label="Satırı kaldır">✕</button>
+    </div>
+  `;
+  row.querySelector("button").addEventListener("click", () => row.remove());
+  document.getElementById("pallet-allocation-rows").appendChild(row);
+}
+addPalletAllocationRow(); // formda en az bir satır ile başla
+
+document.getElementById("pallet-add-row-btn").addEventListener("click", () => addPalletAllocationRow());
+
+document.getElementById("pallet-create-btn").addEventListener("click", async () => {
+  const statusEl = document.getElementById("pallet-create-status");
+  const palletNumber = document.getElementById("pallet-number-input").value.trim();
+  const rows = [...document.querySelectorAll("#pallet-allocation-rows > div")];
+  const allocations = rows
+    .map((row) => ({
+      lot_number: row.querySelector(".pallet-row-lot").value.trim(),
+      allowed_box_count: Number(row.querySelector(".pallet-row-count").value || 0),
+    }))
+    .filter((a) => a.lot_number);
+
+  if (!palletNumber || allocations.length === 0) {
+    statusEl.textContent = "✖ Palet No ve en az bir Lot satırı (adet > 0) gereklidir.";
+    statusEl.className = "text-sm mt-3 text-rose-600 font-semibold";
+    return;
+  }
+
+  statusEl.textContent = "Oluşturuluyor...";
+  statusEl.className = "text-sm mt-3 text-slate-500";
+  try {
+    await apiFetch("/pallets/work-orders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pallet_number: palletNumber,
+        allocations,
+        notes: document.getElementById("pallet-notes-input").value.trim() || null,
+      }),
+    });
+    statusEl.textContent = `✔ Palet iş emri oluşturuldu: ${palletNumber}`;
+    statusEl.className = "text-sm mt-3 text-emerald-600 font-semibold";
+    document.getElementById("pallet-number-input").value = "";
+    document.getElementById("pallet-notes-input").value = "";
+    document.getElementById("pallet-allocation-rows").innerHTML = "";
+    addPalletAllocationRow();
+    loadPalletWorkOrders();
+  } catch (err) {
+    statusEl.textContent = `✖ ${err.message}`;
+    statusEl.className = "text-sm mt-3 text-rose-600 font-semibold";
+  }
+});
+
+async function loadPalletWorkOrders() {
+  const tbody = document.getElementById("pallet-work-orders-body");
+  tbody.innerHTML = `<tr><td class="py-3 text-slate-400" colspan="6">Yükleniyor...</td></tr>`;
+  try {
+    const res = await apiFetch("/pallets/work-orders?limit=200");
+    const workOrders = await res.json();
+    palletState.workOrders = workOrders;
+    renderPalletWorkOrdersTable(workOrders);
+    renderPalletSelect(workOrders);
+  } catch (err) {
+    tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="6">${err.message}</td></tr>`;
+  }
+}
+
+function renderPalletWorkOrdersTable(workOrders) {
+  const tbody = document.getElementById("pallet-work-orders-body");
+  tbody.innerHTML =
+    workOrders
+      .map(
+        (w) => `<tr class="border-t border-slate-100">
+          <td class="py-1.5 font-semibold">${w.pallet_number}</td>
+          <td><span class="status-pill status-${w.status}">${w.status}</span></td>
+          <td>${w.total_scanned_boxes}/${w.total_required_boxes} (%${w.progress_percent})</td>
+          <td>${w.created_by_username || "-"}</td>
+          <td class="text-xs text-slate-500 whitespace-nowrap">${w.started_at ? new Date(w.started_at).toLocaleString("tr-TR") : "-"}</td>
+          <td class="text-xs text-slate-500 whitespace-nowrap">${w.completed_at ? new Date(w.completed_at).toLocaleString("tr-TR") : "-"}</td>
+        </tr>`
+      )
+      .join("") || `<tr><td class="py-3 text-slate-400" colspan="6">Kayıt bulunamadı</td></tr>`;
+}
+
+function renderPalletSelect(workOrders) {
+  const select = document.getElementById("pallet-select");
+  const selectable = workOrders.filter((w) => w.status === "planlandi" || w.status === "diziliyor");
+  const previousValue = select.value;
+  select.innerHTML =
+    `<option value="">— Palet iş emri seçin —</option>` +
+    selectable
+      .map(
+        (w) =>
+          `<option value="${w.pallet_number}">${w.pallet_number} (${w.total_scanned_boxes}/${w.total_required_boxes})</option>`
+      )
+      .join("");
+  if (selectable.some((w) => w.pallet_number === previousValue)) {
+    select.value = previousValue;
+  } else if (previousValue) {
+    // Seçili palet artık listede yok (tamamlandı) — dizim alanını kapat.
+    palletState.activePalletNumber = null;
+    document.getElementById("pallet-scan-area").classList.add("hidden");
+    document.getElementById("pallet-select-hint").classList.remove("hidden");
+  }
+}
+
+document.getElementById("pallet-refresh-select-btn").addEventListener("click", loadPalletWorkOrders);
+
+document.getElementById("pallet-select").addEventListener("change", (e) => {
+  palletState.activePalletNumber = e.target.value || null;
+  const scanArea = document.getElementById("pallet-scan-area");
+  const hint = document.getElementById("pallet-select-hint");
+  const barcodeInput = document.getElementById("pallet-barcode-input");
+
+  if (palletState.activePalletNumber) {
+    scanArea.classList.remove("hidden");
+    hint.classList.add("hidden");
+    const workOrder = palletState.workOrders.find(
+      (w) => w.pallet_number === palletState.activePalletNumber
+    );
+    renderPalletProgress(workOrder);
+    resetPalletFeedback();
+    barcodeInput.disabled = false;
+    barcodeInput.placeholder = "Koli barkodunu okutun (veya elle yazıp Enter'a basın)";
+    barcodeInput.value = "";
+    barcodeInput.focus();
+  } else {
+    scanArea.classList.add("hidden");
+    hint.classList.remove("hidden");
+  }
+});
+
+function renderPalletProgress(workOrder) {
+  const container = document.getElementById("pallet-progress-list");
+  if (!workOrder) {
+    container.innerHTML = "";
+    return;
+  }
+  container.innerHTML = workOrder.allocations
+    .map((a) => {
+      const pct = a.allowed_box_count > 0 ? Math.min((a.scanned_box_count / a.allowed_box_count) * 100, 100) : 0;
+      return `
+      <div>
+        <div class="flex justify-between text-xs font-semibold mb-1">
+          <span>${escapeHtml(a.lot_number)}</span>
+          <span class="${a.is_complete ? "text-emerald-600" : "text-slate-500"}">${a.scanned_box_count} / ${a.allowed_box_count}${a.is_complete ? " ✔" : ""}</span>
+        </div>
+        <div class="w-full bg-slate-200 rounded-full h-2.5">
+          <div class="h-2.5 rounded-full ${a.is_complete ? "bg-emerald-500" : "bg-turquoise-500"}" style="width: ${pct}%"></div>
+        </div>
+      </div>`;
+    })
+    .join("");
+}
+
+function resetPalletFeedback() {
+  const banner = document.getElementById("pallet-feedback-banner");
+  banner.className = "pallet-feedback pallet-feedback-idle";
+  document.getElementById("pallet-feedback-text").textContent = "Koli barkodunu okutmaya hazır";
+}
+
+function showPalletFeedback(accepted, message) {
+  const banner = document.getElementById("pallet-feedback-banner");
+  banner.className = `pallet-feedback ${accepted ? "pallet-feedback-accepted" : "pallet-feedback-rejected"}`;
+  document.getElementById("pallet-feedback-text").textContent = message;
+}
+
+const palletBarcodeInput = document.getElementById("pallet-barcode-input");
+palletBarcodeInput.addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const barcode = palletBarcodeInput.value.trim();
+  if (!barcode || !palletState.activePalletNumber) return;
+
+  palletBarcodeInput.value = "";
+  palletBarcodeInput.disabled = true;
+  try {
+    const res = await apiFetch(
+      `/pallets/work-orders/${encodeURIComponent(palletState.activePalletNumber)}/scan`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode }),
+      }
+    );
+    const data = await res.json();
+    handlePalletScanResult(data);
+  } catch (err) {
+    showPalletFeedback(false, err.message);
+    playRejectSound();
+  } finally {
+    palletBarcodeInput.disabled = false;
+    palletBarcodeInput.focus();
+  }
+});
+
+function handlePalletScanResult(data) {
+  showPalletFeedback(data.accepted, data.message);
+  if (data.accepted) {
+    playAcceptSound();
+  } else {
+    playRejectSound();
+  }
+
+  const idx = palletState.workOrders.findIndex(
+    (w) => w.pallet_number === data.work_order.pallet_number
+  );
+  if (idx >= 0) palletState.workOrders[idx] = data.work_order;
+  renderPalletProgress(data.work_order);
+  renderPalletWorkOrdersTable(palletState.workOrders);
+  renderPalletSelect(palletState.workOrders);
+
+  if (data.work_order.status === "tamamlandi") {
+    palletBarcodeInput.disabled = true;
+    palletBarcodeInput.placeholder = "Bu palet tamamlandı. Devam etmek için başka bir palet seçin.";
   }
 }
 

@@ -9,6 +9,15 @@ from app.schemas.lot import (
     LotTraceabilityRead,
 )
 from app.schemas.ocr import DocumentExtractionResult, OCRFinalizeRequest, OCRProcessResult
+from app.schemas.pallet import (
+    PalletBoxScanLogRead,
+    PalletBoxScanRequest,
+    PalletBoxScanResult,
+    PalletLotAllocationCreate,
+    PalletLotAllocationRead,
+    PalletWorkOrderCreateRequest,
+    PalletWorkOrderRead,
+)
 from app.schemas.user import UserBase, UserCreate, UserRead
 
 __all__ = [
@@ -27,4 +36,11 @@ __all__ = [
     "OCRProcessResult",
     "ExcelImportError",
     "ExcelImportResult",
+    "PalletWorkOrderCreateRequest",
+    "PalletWorkOrderRead",
+    "PalletLotAllocationCreate",
+    "PalletLotAllocationRead",
+    "PalletBoxScanRequest",
+    "PalletBoxScanResult",
+    "PalletBoxScanLogRead",
 ]

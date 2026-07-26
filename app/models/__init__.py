@@ -6,6 +6,13 @@ import yolundan kullanabilmesi için tüm modelleri toplar.
 """
 from app.models.excel_log import ExcelLog, ExcelLogStatus, ExcelOperationType
 from app.models.lot_sequence import LotSequence
+from app.models.pallet import (
+    PalletBoxScan,
+    PalletLotAllocation,
+    PalletScanRejectionReason,
+    PalletWorkOrder,
+    PalletWorkOrderStatus,
+)
 from app.models.production_lot import (
     CaliberEnum,
     LotSource,
@@ -27,4 +34,9 @@ __all__ = [
     "ExcelLog",
     "ExcelOperationType",
     "ExcelLogStatus",
+    "PalletWorkOrder",
+    "PalletWorkOrderStatus",
+    "PalletLotAllocation",
+    "PalletBoxScan",
+    "PalletScanRejectionReason",
 ]

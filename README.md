@@ -22,13 +22,15 @@ Medefence-crm/
 │   │   ├── user.py            # users tablosu + UserRole enum
 │   │   ├── production_lot.py  # production_lots tablosu + Caliber/Shift/LotStatus enum
 │   │   ├── lot_sequence.py    # lot_sequences: atomik lot numarası sayacı
-│   │   └── excel_log.py       # excel_logs tablosu + ilgili enum'lar
+│   │   ├── excel_log.py       # excel_logs tablosu + ilgili enum'lar
+│   │   └── pallet.py          # pallet_work_orders, pallet_lot_allocations, pallet_box_scans + enum'lar
 │   ├── schemas/                # Pydantic request/response şemaları
 │   │   ├── auth.py             # Token, TokenPayload
 │   │   ├── user.py             # UserBase, UserCreate, UserRead
 │   │   ├── lot.py              # LotGenerateRequest, LotRead, LotStatusUpdateRequest, LotTraceabilityRead
 │   │   ├── ocr.py              # DocumentExtractionResult, OCRFinalizeRequest, OCRProcessResult
-│   │   └── excel.py            # ExcelImportResult, ExcelImportError
+│   │   ├── excel.py            # ExcelImportResult, ExcelImportError
+│   │   └── pallet.py           # PalletWorkOrderCreateRequest/Read, PalletBoxScanRequest/Result
 │   ├── api/
 │   │   ├── deps.py             # get_current_user, RoleChecker (rol yetkilendirme)
 │   │   └── v1/
@@ -37,6 +39,7 @@ Medefence-crm/
 │   │       ├── ocr.py          # AI destekli evrak okuma (OCR) endpoint'leri (extract/finalize/process-document)
 │   │       ├── excel.py        # Excel toplu import/export endpoint'leri
 │   │       ├── dashboard.py    # Yönetici dashboard'u (özet/makine analitiği/rapor)
+│   │       ├── pallets.py      # Paletleme: KK iş emri tanımlama + saha çalışanı koli okutma
 │   │       └── endpoints/      # auth (login), health
 │   ├── static/
 │   │   └── dashboard/          # Admin paneli (statik HTML/JS/CSS, Tailwind CDN)
@@ -141,11 +144,57 @@ Excel import/export geçmişi (audit trail).
 | production_lot_id | UUID (FK → production_lots.id, nullable, `ON DELETE SET NULL`) | İlişkili lot (varsa) |
 | created_at / updated_at | DateTime | |
 
+### `pallet_work_orders`
+Kalite Kontrol (KK) tarafından tanımlanan Palet İş Emri (reçetesi).
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| pallet_number | String (unique) | Palet numarası (örn. `PLT-104`) |
+| status | Enum: `planlandi`, `diziliyor`, `tamamlandi`, `iptal` | |
+| notes | Text (nullable) | |
+| created_by_id | UUID (FK → users.id, `ON DELETE RESTRICT`) | İş emrini tanımlayan KK kullanıcısı (KK onay bilgisi) |
+| started_by_id | UUID (FK → users.id, nullable, `ON DELETE SET NULL`) | Dizime başlayan (ilk kabul edilen okutmayı yapan) saha çalışanı |
+| started_at | DateTime (nullable) | |
+| completed_by_id | UUID (FK → users.id, nullable, `ON DELETE SET NULL`) | Reçeteyi tamamlayan saha çalışanı |
+| completed_at | DateTime (nullable) | |
+| created_at / updated_at | DateTime | |
+
+### `pallet_lot_allocations`
+Bir Palet İş Emri içindeki tek bir "Lot + Koli Adedi" satırı (örn. "Lot-A: 20 koli").
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| pallet_work_order_id | UUID (FK → pallet_work_orders.id, `ON DELETE CASCADE`) | |
+| lot_number | String (FK → production_lots.lot_number, `ON DELETE RESTRICT`) | Yalnızca gerçekten üretilmiş lotlar tahsis edilebilir |
+| allowed_box_count | Integer | KK'nin izin verdiği koli adedi |
+| scanned_box_count | Integer (default 0) | Kabul edilen okutmalarla atomik olarak artan sayaç |
+
+Benzersizlik: `(pallet_work_order_id, lot_number)` üzerinde `UNIQUE` kısıt.
+
+### `pallet_box_scans`
+Her koli barkodu okutma denemesinin (kabul VEYA red) denetim (audit) kaydı.
+
+| Kolon | Tip | Açıklama |
+|---|---|---|
+| id | UUID (PK) | |
+| pallet_work_order_id | UUID (FK → pallet_work_orders.id, `ON DELETE CASCADE`) | |
+| barcode | String | Okutulan ham barkod değeri |
+| resolved_lot_number | String (nullable) | Barkoddan çözümlenen Lot numarası (bulunabildiyse) |
+| accepted | Boolean | |
+| rejection_reason | Enum (nullable): `lot_not_found`, `lot_not_allowed`, `quota_exceeded`, `work_order_not_active` | Yalnızca reddedilen okutmalarda dolu |
+| scanned_by_id | UUID (FK → users.id, `ON DELETE RESTRICT`) | Okutmayı yapan saha çalışanı |
+| created_at / updated_at | DateTime | Okutma zamanı |
+
 **İlişkiler (Foreign Key) özeti:**
 
 - `production_lots.operator_id` → `users.id`
 - `excel_logs.user_id` → `users.id`
 - `excel_logs.production_lot_id` → `production_lots.id`
+- `pallet_lot_allocations.lot_number` → `production_lots.lot_number`
+- `pallet_work_orders.created_by_id` / `started_by_id` / `completed_by_id` → `users.id`
+- `pallet_box_scans.scanned_by_id` → `users.id`
 
 ## Kimlik Doğrulama (JWT) ve Yetkilendirme
 
@@ -155,7 +204,8 @@ Excel import/export geçmişi (audit trail).
   gönderilmelidir.
 - Rol tabanlı yetkilendirme `app/api/deps.py` içindeki `RoleChecker`
   dependency'si ile uygulanır (örn. `require_lot_operator = RoleChecker([ADMIN,
-  MERKEZ, FABRIKA])`). Yeni bir endpoint için rol kısıtı eklemek üzere
+  MERKEZ, FABRIKA])`, `require_pallet_operator = RoleChecker([ADMIN, MERKEZ,
+  FABRIKA, DEPO])`). Yeni bir endpoint için rol kısıtı eklemek üzere
   `Depends(RoleChecker([...]))` kullanılabilir.
 - Sistemde henüz kullanıcı yokken ilk Admin'i oluşturmak için:
 
@@ -353,6 +403,84 @@ endpoint'leri yalnızca **Admin** ve **Merkez** rolüne açıktır
     çubuk grafik (openpyxl native chart).
   - `.pdf`: `reportlab` ile üretilen, tablo tabanlı özet rapor.
 
+## Paletleme Modülü (Kalite Kontrol + Saha Çalışanı Dizim Modu)
+
+`app/services/pallet_service.py`, iki aşamalı bir palet dizim/kabul sürecini
+yönetir: **Kalite Kontrol (KK)** önceden bir reçete tanımlar, **saha
+çalışanı** ise bu reçeteye göre koli okutur; reçeteye uymayan koliler
+otomatik reddedilir.
+
+### 1. KK Palet İş Emri Tanımlama
+
+`POST /api/v1/pallets/work-orders` (yalnızca **Admin/Merkez** —
+`require_merkez_or_admin`, yani Kalite Kontrol yetkisi) ile KK, bir palete
+girmesine izin verilen Lot Numaralarını ve Koli Adetlerini tanımlar:
+
+```json
+{
+  "pallet_number": "PLT-104",
+  "allocations": [
+    {"lot_number": "12Y1260723", "allowed_box_count": 20},
+    {"lot_number": "13Y1260723", "allowed_box_count": 10}
+  ],
+  "notes": "Sevkiyat sırası: önce Lot-A"
+}
+```
+
+- Her `lot_number`'ın gerçekten `production_lots` içinde var olduğu
+  doğrulanır (yoksa `422`); `pallet_lot_allocations.lot_number` ayrıca
+  veritabanı seviyesinde de `production_lots.lot_number`'a FK'dır.
+- Aynı `pallet_number` ile ikinci bir iş emri oluşturulamaz (`409`).
+- İş emrinin **bu KK kullanıcısı tarafından oluşturulmuş olması**, sistemde
+  "KK onayı" bilgisini temsil eder (`created_by_id`); ayrıca onay için ayrı
+  bir adım gerekmez.
+
+### 2. Saha Çalışanı Dizim Modu — Koli Okutma
+
+`POST /api/v1/pallets/work-orders/{pallet_number}/scan` (Admin/Merkez/
+Fabrika/Depo — `require_pallet_operator`) ile saha çalışanı koli barkodu
+okutur (`{"barcode": "..."}`):
+
+1. Barkod, önce doğrudan bir `production_lots.lot_number` ile birebir
+   eşleştirilmeye çalışılır; eşleşmezse koli bazında eklenmiş olabilecek bir
+   sonek (`-`, `_`, `#` ile ayrılmış, örn. `"12Y1260723-B003"`) sondan
+   ayrılıp geri kalan önek tekrar bir Lot ile eşleştirilir (Lot numaraları
+   kendi içinde `-R02` gibi ekler barındırabildiğinden yalnızca SON
+   ayırıcıdan bölünür).
+2. Çözümlenen Lot, bu palet için tanımlı **değilse** (`lot_not_allowed`)
+   veya o Lot için belirlenen koli adedi zaten **dolmuşsa**
+   (`quota_exceeded`) veya barkod hiçbir Lot'la eşleşmiyorsa
+   (`lot_not_found`) veya iş emri zaten tamamlanmış/iptal edilmişse
+   (`work_order_not_active`) — okutma **reddedilir**; ilgili
+   `scanned_box_count` **artırılmaz**. Yanıt `accepted: false` ve anlaşılır
+   bir `rejection_reason` + `message` içerir (mobil arayüz bu durumda
+   kırmızı yanıp sesli uyarı verir).
+3. Yalnızca KK'nin izin verdiği Lot ve miktarlardaki koliler kabul edilip
+   `PalletLotAllocation.scanned_box_count`'u artırır. İlk kabul edilen
+   okutmada iş emri `planlandi` → `diziliyor` durumuna geçer; başlangıç
+   zamanı ve saha çalışanı (`started_at`/`started_by_id`) kaydedilir.
+4. Her okutma denemesi (kabul VEYA red) `pallet_box_scans` tablosuna
+   denetim (audit) kaydı olarak işlenir — izlenebilirlik için reddedilen
+   denemeler de saklanır.
+5. Reçetedeki **tüm** Lot'ların koli adetleri tam eşleşmeyle
+   karşılandığında iş emri otomatik olarak `tamamlandi` durumuna geçer;
+   bitiş zamanı ve tamamlayan saha çalışanı (`completed_at`/
+   `completed_by_id`) kaydedilir. Bu andan sonra aynı iş emrine yeni okutma
+   denemeleri `work_order_not_active` ile reddedilir.
+
+Eşzamanlılık: `scan_box`, aynı palete birden fazla terminalden gelebilecek
+okutmalarda çakışma olmaması için hem `PalletWorkOrder` hem de ilgili
+`PalletLotAllocation` satırını `SELECT ... FOR UPDATE` ile kilitler (lot
+üretimindeki atomik sayaç deseniyle aynı yaklaşım).
+
+`GET /api/v1/pallets/work-orders` (opsiyonel `status` filtresiyle) ve
+`GET /api/v1/pallets/work-orders/{pallet_number}` tüm roller tarafından
+görüntülenebilir (saha çalışanının hangi paletlerin hazır olduğunu görmesi
+gerekir); yanıt her Lot için `scanned_box_count`/`allowed_box_count`/
+`remaining_box_count`/`is_complete` ile birlikte, iş emri geneli için
+`total_required_boxes`/`total_scanned_boxes`/`progress_percent` alanlarını
+içerir.
+
 ## Web Arayüzü (Yönetici Admin Paneli)
 
 `app/static/dashboard/` altında, build adımı gerektirmeyen (Tailwind CDN +
@@ -370,7 +498,7 @@ erişilebilir (kök `/` bu adrese yönlendirir).
   (≥1024px) ve üzeri ekranlarda menü her zaman sabit görünür (masaüstü
   davranışı değişmez).
 - **Sol menü**: Genel Bakış, Lot Üretim, Evrak Yükle (OCR), Excel İşlemleri,
-  Makine Analitiği, Kalite Kontrol.
+  Makine Analitiği, Kalite Kontrol, Paletleme.
 - **Üst kısım**: canlı KPI kartları (Toplam Üretim, Ortalama Fire Oranı %,
   Ortalama Nem/Sıcaklık, Aktif Makineler) + tarih/makine filtreleri; küçük
   ekranlarda kartlar 2 sütuna, filtreler alt alta/sarmalı (wrap) düzene
@@ -400,6 +528,14 @@ erişilebilir (kök `/` bu adrese yönlendirir).
   içe/dışa aktarma ve kalite kontrol onay/red kuyruğu. Tüm tablolar geniş
   içerikte yatay kaydırma (`overflow-x-auto`) ile mobilde de okunabilir
   kalır.
+- **Paletleme**: KK'nin (yalnızca Admin/Merkez'e görünen) dinamik satır
+  ekleyip/çıkarabildiği "Lot + Koli Adedi" reçete formu; saha çalışanının
+  bir palet iş emri seçip barkod alanına (fiziksel okuyucu veya elle +
+  Enter) koli okuttuğu Dizim Modu. Kabul edilen koliler yeşil, reddedilenler
+  **kırmızı yanıp sesli uyarıyla** (Web Audio API ile üretilen beep — dosya
+  gerektirmez) anında geri bildirim verir; her Lot için canlı ilerleme
+  çubukları ve genel palet durumu (planlandı/diziliyor/tamamlandı) sürekli
+  güncellenir.
 - Dashboard KPI'ları ve makine analitiği yalnızca Admin/Merkez rolüne
   açıktır; diğer roller giriş yapabilir ancak bu veriler için "yetkiniz
   yok" durumunu görür (backend zaten 403 döner, arayüz bunu zarifçe ele
@@ -480,6 +616,7 @@ Test dosyaları:
 - `tests/test_excel.py` — toplu import (kısmi başarı dahil) ve filtreli export.
 - `tests/test_dashboard.py` — KPI hesaplamaları (üretim/fire/ortam/duruş notları), makine analitiği gruplama, konsolide rapor (xlsx/pdf) üretimi, rol bazlı erişim (yalnızca Admin/Merkez).
 - `tests/test_revision_number.py` — Revizyon No / Revizyon Sayısı alanının lot numarasına yansıması, veritabanına kaydı ve izlenebilirlik/liste yanıtlarında görünmesi.
+- `tests/test_pallets.py` — Paletleme modülü: KK iş emri tanımlama (rol kısıtı, yinelenen palet/lot, bilinmeyen lot doğrulaması), koli okutma (kabul, lot izinsiz, kota aşımı, bilinmeyen barkod, sonek çözümleme), reçete tamamlanınca otomatik bitiş, rol bazlı erişim.
 - `tests/test_enum_types.py`, `tests/test_config.py`, `tests/test_startup_seed.py` — PostgreSQL enum uyumluluğu, `DATABASE_URL`/SQLite fallback çözümlemesi ve otomatik admin oluşturma regresyon testleri.
 
 ## Yeni Migration Oluşturma

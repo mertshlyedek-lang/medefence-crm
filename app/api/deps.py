@@ -95,3 +95,10 @@ require_merkez_or_admin = RoleChecker([UserRole.ADMIN, UserRole.MERKEZ])
 require_lot_operator = RoleChecker(
     [UserRole.ADMIN, UserRole.MERKEZ, UserRole.FABRIKA]
 )
+# Paletleme modülü: Palet İş Emri (reçete) tanımlamak yalnızca Kalite
+# Kontrol yetkisine (Admin/Merkez) açıktır — bkz. require_merkez_or_admin.
+# Saha çalışanının koli okutması ise üretim/depo/yönetim rollerinin tümüne
+# açıktır (fiziksel dizim işini kimin yaptığı fabrikadan fabrikaya değişebilir).
+require_pallet_operator = RoleChecker(
+    [UserRole.ADMIN, UserRole.MERKEZ, UserRole.FABRIKA, UserRole.DEPO]
+)

@@ -167,5 +167,37 @@ textarea.form-input {
 .status-onaylandi { background: #dcfce7; color: #15803d; }
 .status-reddedildi { background: #fee2e2; color: #b91c1c; }
 .status-sevk_edildi { background: #ede9fe; color: #6d28d9; }
+.status-diziliyor { background: #fef9c3; color: #854d0e; }
+.status-tamamlandi { background: #dcfce7; color: #15803d; }
+.status-iptal { background: #fee2e2; color: #b91c1c; }
+
+/* Paletleme — Saha Çalışanı Dizim Modu geri bildirim paneli */
+.pallet-feedback {
+  border-radius: 1rem;
+  padding: 1.5rem 1.25rem;
+  text-align: center;
+  font-weight: 800;
+  font-size: 1.05rem;
+  line-height: 1.4;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.pallet-feedback-idle {
+  background: #f1f5f9;
+  color: #64748b;
+  font-weight: 600;
+}
+.pallet-feedback-accepted {
+  background: #16a34a;
+  color: #fff;
+}
+.pallet-feedback-rejected {
+  background: #dc2626;
+  color: #fff;
+  animation: pallet-flash-red 0.45s ease-in-out 3;
+}
+@keyframes pallet-flash-red {
+  0%, 100% { background-color: #dc2626; }
+  50% { background-color: #7f1d1d; }
+}
 
 .content-section.hidden { display: none; }

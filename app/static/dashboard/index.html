@@ -96,6 +96,9 @@
         <button data-section="quality" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>✅</span><span>Kalite Kontrol</span>
         </button>
+        <button data-section="pallets" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
+          <span>🪵</span><span>Paletleme</span>
+        </button>
       </nav>
       <div class="p-4 border-t border-white/10">
         <p class="text-xs text-slate-400">Giriş yapan:</p>
@@ -387,6 +390,70 @@
               </table>
             </div>
             <p id="quality-permission-note" class="text-xs text-amber-600 mt-3 hidden">Onay/Red kararı yalnızca Admin/Merkez rolüne açıktır.</p>
+          </div>
+        </section>
+
+        <!-- PALETLEME -->
+        <section id="section-pallets" class="content-section hidden space-y-6">
+
+          <!-- KK: Palet İş Emri Tanımlama (yalnızca Admin/Merkez) -->
+          <div id="pallet-kk-panel" class="panel">
+            <h3 class="panel-title mb-1">Kalite Kontrol (KK): Yeni Palet İş Emri Tanımla</h3>
+            <p class="text-xs text-slate-500 mb-3">Bu palete girmesine izin verilen Lot Numaralarını ve Koli Adetlerini tanımlayın (örn. PLT-104 → Lot-A: 20 koli, Lot-B: 10 koli). İş emrini oluşturmanız KK onayı yerine geçer.</p>
+            <div class="grid grid-cols-2 gap-3 mb-3">
+              <div class="col-span-2 sm:col-span-1">
+                <label class="form-label">Palet No</label>
+                <input id="pallet-number-input" class="form-input" placeholder="PLT-104" />
+              </div>
+            </div>
+            <div id="pallet-allocation-rows" class="space-y-2"></div>
+            <button id="pallet-add-row-btn" type="button" class="btn-secondary mt-3">+ Lot Satırı Ekle</button>
+            <div class="mt-3">
+              <label class="form-label">Not (opsiyonel)</label>
+              <textarea id="pallet-notes-input" rows="2" class="form-input"></textarea>
+            </div>
+            <button id="pallet-create-btn" class="btn-primary mt-4 w-full sm:w-auto">📋 İş Emri Oluştur</button>
+            <p id="pallet-create-status" class="text-sm mt-3"></p>
+          </div>
+
+          <!-- Saha Çalışanı Dizim Modu -->
+          <div class="panel">
+            <h3 class="panel-title mb-3">Saha Çalışanı Dizim Modu</h3>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end mb-2">
+              <div class="sm:col-span-2">
+                <label class="form-label">Palet İş Emri Seç</label>
+                <select id="pallet-select" class="form-input">
+                  <option value="">— Palet iş emri seçin —</option>
+                </select>
+              </div>
+              <button id="pallet-refresh-select-btn" class="btn-secondary">↻ Listeyi Yenile</button>
+            </div>
+            <p id="pallet-select-hint" class="text-sm text-slate-400">Dizime başlamak için yukarıdan KK tarafından tanımlanmış bir palet iş emri seçin.</p>
+
+            <div id="pallet-scan-area" class="hidden mt-2">
+              <div id="pallet-feedback-banner" class="pallet-feedback pallet-feedback-idle">
+                <p id="pallet-feedback-text">Koli barkodunu okutmaya hazır</p>
+              </div>
+              <input id="pallet-barcode-input" class="form-input text-base mt-3" placeholder="Koli barkodunu okutun (veya elle yazıp Enter'a basın)" autocomplete="off" autocapitalize="off" />
+              <p class="text-[11px] text-slate-400 mt-1">İpucu: Fiziksel barkod okuyucular genelde klavye girişi gibi çalışır ve okuma sonunda otomatik Enter gönderir — bu alana odaklanmanız yeterlidir.</p>
+              <div id="pallet-progress-list" class="mt-4 space-y-3"></div>
+            </div>
+          </div>
+
+          <!-- Tüm Palet İş Emirleri -->
+          <div class="panel">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="panel-title">Palet İş Emirleri</h3>
+              <button class="btn-secondary" onclick="loadPalletWorkOrders()">↻ Yenile</button>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm min-w-[680px]">
+                <thead><tr class="text-left text-slate-400 text-xs uppercase">
+                  <th class="py-1">Palet No</th><th>Durum</th><th>İlerleme</th><th>Oluşturan (KK)</th><th>Başlangıç</th><th>Bitiş</th>
+                </tr></thead>
+                <tbody id="pallet-work-orders-body"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
