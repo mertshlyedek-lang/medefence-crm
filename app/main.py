@@ -1,4 +1,5 @@
 """FastAPI uygulama giriş noktası (entry point)."""
+import hashlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -6,7 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.v1.api import api_router
@@ -75,7 +76,50 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 
 # Yönetici Admin Dashboard'u (statik HTML/JS/CSS, Tailwind CDN tabanlı).
 _STATIC_DASHBOARD_DIR = Path(__file__).resolve().parent / "static" / "dashboard"
+_DASHBOARD_ASSET_FILES = ("app.js", "styles.css")
+
+
+def _compute_dashboard_asset_version() -> str:
+    """`app.js`/`styles.css` içeriğinin özetinden (hash) bir sürüm dizesi
+    üretir. Statik dosyalar tarayıcı/CDN tarafından agresif biçimde
+    önbelleğe alınabildiğinden (özellikle açık bir `Cache-Control` başlığı
+    yokken oluşan sezgisel önbellekleme), her deploy'da içerik değiştiğinde
+    bu sürüm de otomatik olarak değişir; `index.html` içindeki
+    `<script src>`/`<link href>` bu sürümle etiketlenerek tarayıcının eski
+    (stale) bir JS/CSS dosyasını göstermeye devam etmesi engellenir.
+    """
+    hasher = hashlib.sha256()
+    for file_name in _DASHBOARD_ASSET_FILES:
+        file_path = _STATIC_DASHBOARD_DIR / file_name
+        if file_path.exists():
+            hasher.update(file_path.read_bytes())
+    return hasher.hexdigest()[:10]
+
+
 if _STATIC_DASHBOARD_DIR.exists():
+    _DASHBOARD_ASSET_VERSION = _compute_dashboard_asset_version()
+
+    def _render_dashboard_index() -> str:
+        html = (_STATIC_DASHBOARD_DIR / "index.html").read_text(encoding="utf-8")
+        for file_name in _DASHBOARD_ASSET_FILES:
+            html = html.replace(
+                f'"/dashboard/{file_name}"',
+                f'"/dashboard/{file_name}?v={_DASHBOARD_ASSET_VERSION}"',
+            )
+        return html
+
+    # `index.html`'i, cache-busting sürüm parametresi eklenmiş şekilde
+    # dinamik olarak döndüren bu route'lar, aşağıdaki StaticFiles mount'undan
+    # ÖNCE tanımlanmalıdır (Starlette route'ları kayıt sırasına göre eşler;
+    # mount önce tanımlanırsa bu daha spesifik path'leri gölgeler).
+    @app.get("/dashboard/", include_in_schema=False)
+    @app.get("/dashboard/index.html", include_in_schema=False)
+    def dashboard_index() -> HTMLResponse:
+        return HTMLResponse(
+            content=_render_dashboard_index(),
+            headers={"Cache-Control": "no-cache"},
+        )
+
     app.mount(
         "/dashboard",
         StaticFiles(directory=_STATIC_DASHBOARD_DIR, html=True),
