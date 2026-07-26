@@ -169,6 +169,134 @@ def test_process_document_forbidden_for_depo_role(client, db_session, override_o
     assert response.status_code == 403
 
 
+def test_extract_endpoint_returns_extraction_without_creating_lot(
+    client, db_session, override_ocr_provider
+):
+    """Adım 1: `/ocr/extract` yalnızca AI ile okur, DB'ye hiçbir şey yazmaz
+    (lot oluşturmaz, Excel üretmez)."""
+    override_ocr_provider(_FakeOCRProvider(_FULL_EXTRACTION_PAYLOAD))
+    operator = make_user(db_session, username="fabrika_extract1", role=UserRole.FABRIKA)
+
+    response = client.post(
+        "/api/v1/ocr/extract",
+        files={"file": ("form.jpg", _SAMPLE_JPEG_BYTES, "image/jpeg")},
+        headers=auth_headers(operator),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["machine_no"] == "M-21"
+    assert body["shift"] == "Y"
+    assert body["caliber"] == "9x19mm"
+    assert body["quantity"] == 4500
+    assert "lot" not in body
+
+    assert db_session.query(ProductionLot).count() == 0
+
+
+def test_extract_endpoint_parses_revision_number_from_text(client, db_session, override_ocr_provider):
+    payload = dict(_FULL_EXTRACTION_PAYLOAD, revision_number="Rev-02")
+    override_ocr_provider(_FakeOCRProvider(payload))
+    operator = make_user(db_session, username="fabrika_extract2", role=UserRole.FABRIKA)
+
+    response = client.post(
+        "/api/v1/ocr/extract",
+        files={"file": ("form.jpg", _SAMPLE_JPEG_BYTES, "image/jpeg")},
+        headers=auth_headers(operator),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["revision_number"] == 2
+
+
+def test_finalize_endpoint_creates_lot_and_excel_from_reviewed_data(client, db_session):
+    """Adım 3: kullanıcı Adım 2'de düzenlediği veriyi (JSON) gönderir;
+    `/ocr/finalize` bundan bir lot ve Excel üretir. Revizyon No verilirse
+    hem lot kaydına hem de lot numarasına yansımalıdır."""
+    operator = make_user(db_session, username="fabrika_finalize1", role=UserRole.FABRIKA)
+
+    response = client.post(
+        "/api/v1/ocr/finalize",
+        json={
+            "machine_no": "M-40",
+            "shift": "X",
+            "caliber": "9x19mm",
+            "quantity": 3000,
+            "defect_quantity": 12,
+            "revision_number": 2,
+            "gunpowder_lot_no": "BRT-9",
+            "primer_lot_no": "KPS-9",
+            "ambient_temperature_c": 22.1,
+            "ambient_humidity_percent": 40.0,
+            "operator_notes": "Adım 2'de düzeltildi.",
+            "table_rows": [{"Saat": "10:00", "Adet": 300}],
+        },
+        headers=auth_headers(operator),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    lot = body["lot"]
+    assert lot["machine_no"] == "M-40"
+    assert lot["quantity"] == 3000
+    assert lot["defect_quantity"] == 12
+    assert lot["revision_number"] == 2
+    assert lot["lot_number"].endswith("-R02")
+    assert lot["source"] == "ocr"
+
+    excel_bytes = base64.b64decode(body["excel_file_base64"])
+    assert excel_bytes[:2] == b"PK"
+
+    db_lot = db_session.query(ProductionLot).filter_by(lot_number=lot["lot_number"]).one()
+    assert db_lot.revision_number == 2
+    assert db_lot.defect_quantity == 12
+
+
+def test_finalize_endpoint_requires_critical_fields(client, db_session):
+    """`machine_no`/`shift`/`caliber`/`quantity` Pydantic seviyesinde
+    zorunludur; eksikse 422 döner (AI okuyamadıysa kullanıcı Adım 2'de
+    doldurmak zorundadır)."""
+    operator = make_user(db_session, username="fabrika_finalize2", role=UserRole.FABRIKA)
+
+    response = client.post(
+        "/api/v1/ocr/finalize",
+        json={"quantity": 100},
+        headers=auth_headers(operator),
+    )
+
+    assert response.status_code == 422
+
+
+def test_finalize_endpoint_forbidden_for_depo_role(client, db_session):
+    depo = make_user(db_session, username="depo_finalize1", role=UserRole.DEPO)
+
+    response = client.post(
+        "/api/v1/ocr/finalize",
+        json={"machine_no": "M-41", "shift": "X", "caliber": "9x19mm", "quantity": 10},
+        headers=auth_headers(depo),
+    )
+
+    assert response.status_code == 403
+
+
+def test_process_document_respects_revision_number_override(client, db_session, override_ocr_provider):
+    """Geriye dönük uyumlu tek adımlı akışta da revizyon no override edilebilmeli."""
+    override_ocr_provider(_FakeOCRProvider(_FULL_EXTRACTION_PAYLOAD))
+    operator = make_user(db_session, username="fabrika_ocr_rev", role=UserRole.FABRIKA)
+
+    response = client.post(
+        "/api/v1/ocr/process-document",
+        data={"revision_number_override": "3"},
+        files={"file": ("form.jpg", _SAMPLE_JPEG_BYTES, "image/jpeg")},
+        headers=auth_headers(operator),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["lot"]["revision_number"] == 3
+    assert body["lot"]["lot_number"].endswith("-R03")
+
+
 def test_get_ocr_provider_returns_503_without_api_key(monkeypatch):
     from app.core.config import settings
 

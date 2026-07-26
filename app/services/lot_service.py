@@ -17,6 +17,10 @@ olarak lot kaydında tutulur):
       sayaç (zero-pad uygulanmaz).
     - YILIN_SON_HANESİ + AY + GÜN: örn. 2026-07-23 -> "6" + "07" + "23".
 
+    REVİZYON (rework): `revision_number` 1'den büyükse (aynı fiziksel
+    evrağın/lotun tekrar işlenmesi), lot numarasının sonuna
+    "-R{revision_number:02d}" eklenir (örn. "1Y260723-R02").
+
 ÇAKIŞMA ÖNLENMESİ (concurrency):
     Aynı (üretim tarihi, makine kodu, vardiya) anahtarına ait günlük sıra
     numarası, `lot_sequences` tablosundaki ilgili satır `SELECT ... FOR
@@ -156,10 +160,22 @@ def _get_or_create_locked_sequence(
 
 
 def generate_lot_number(
-    db: Session, *, machine_no: str, shift: ShiftEnum, production_date: date
+    db: Session,
+    *,
+    machine_no: str,
+    shift: ShiftEnum,
+    production_date: date,
+    revision_number: int = 1,
 ) -> str:
     """Verilen makine/vardiya/tarih için atomik olarak bir sonraki lot
-    numarasını üretir (veritabanına henüz commit etmez, `flush` eder)."""
+    numarasını üretir (veritabanına henüz commit etmez, `flush` eder).
+
+    `revision_number` 1 (varsayılan/ilk revizyon) olduğunda lot numarası
+    formatı değişmez (geriye dönük uyumluluk). 1'den büyükse (aynı fiziksel
+    evrağın/lotun tekrar işlenmesi/rework durumu), lot numarasının sonuna
+    `-R{revision_number:02d}` (örn. "-R02") eklenir; böylece izlenebilirlik
+    kaydında hangi revizyona ait olduğu tek bakışta görülür.
+    """
     machine_code = _extract_machine_code(machine_no)
     seq = _get_or_create_locked_sequence(
         db,
@@ -171,10 +187,13 @@ def generate_lot_number(
     db.flush()
 
     year_last_digit = production_date.year % 10
-    return (
+    base_lot_number = (
         f"{machine_code}{shift.value}{seq.last_value}"
         f"{year_last_digit}{production_date.month:02d}{production_date.day:02d}"
     )
+    if revision_number and revision_number > 1:
+        return f"{base_lot_number}-R{revision_number:02d}"
+    return base_lot_number
 
 
 def create_production_lot(
@@ -187,6 +206,7 @@ def create_production_lot(
     operator: User,
     source: LotSource = LotSource.MANUEL,
     defect_quantity: int = 0,
+    revision_number: int = 1,
     gunpowder_lot_no: str | None = None,
     primer_lot_no: str | None = None,
     ambient_temperature_c: float | None = None,
@@ -199,11 +219,17 @@ def create_production_lot(
     (operator_id), hangi makinede (machine_no) ve ne zaman (created_at)
     üretildiği bilgisi bu satıra otomatik olarak işlenir. `source`, lotun
     manuel mi, AI destekli OCR ile mi yoksa toplu Excel içe aktarma ile mi
-    oluşturulduğunu izlenebilirlik amacıyla kaydeder.
+    oluşturulduğunu izlenebilirlik amacıyla kaydeder. `revision_number`,
+    aynı fiziksel evrağın/lotun kaçıncı kez (rework) işlendiğini kaydeder
+    (bkz. `generate_lot_number`).
     """
     production_date = date.today()
     lot_number = generate_lot_number(
-        db, machine_no=machine_no, shift=shift, production_date=production_date
+        db,
+        machine_no=machine_no,
+        shift=shift,
+        production_date=production_date,
+        revision_number=revision_number,
     )
 
     lot = ProductionLot(
@@ -217,6 +243,7 @@ def create_production_lot(
         operator_id=operator.id,
         source=source,
         defect_quantity=defect_quantity,
+        revision_number=revision_number,
         gunpowder_lot_no=gunpowder_lot_no,
         primer_lot_no=primer_lot_no,
         ambient_temperature_c=ambient_temperature_c,

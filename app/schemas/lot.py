@@ -25,6 +25,16 @@ class LotGenerateRequest(BaseModel):
         ge=0,
         description="Biliniyorsa fire/ıskarta adedi; genellikle kalite kontrol aşamasında güncellenir.",
     )
+    revision_number: int = Field(
+        default=1,
+        ge=1,
+        le=99,
+        description=(
+            "Revizyon No / Revizyon Sayısı (örn. Rev-01, Rev-02). Aynı fiziksel "
+            "evrağın/lotun tekrar işlenmesi (rework) durumunda artırılır; "
+            "1'den büyükse üretilen lot numarasının sonuna '-R{no}' olarak eklenir."
+        ),
+    )
 
 
 class LotRead(BaseModel):
@@ -37,6 +47,7 @@ class LotRead(BaseModel):
     caliber: CaliberEnum
     quantity: int
     defect_quantity: int
+    revision_number: int
     production_date: date
     machine_no: str
     shift: ShiftEnum

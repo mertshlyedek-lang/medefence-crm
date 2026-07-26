@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import date
 from typing import Any, Protocol
 
@@ -137,6 +138,7 @@ Beklenen JSON şeması:
   "caliber": "<kalibre, örn. '9x19mm'>",
   "quantity": <üretilen/işlenen toplam miktar, tam sayı>,
   "defect_quantity": <fire/ıskarta (hatalı) adedi, tam sayı>,
+  "revision_number": <belgede "Revizyon No" / "Rev No" / "Rev-XX" olarak belirtilmişse sayısal karşılığı (örn. "Rev-02" -> 2), yoksa null>,
   "gunpowder_lot_no": "<barut lot numarası>",
   "primer_lot_no": "<kapsül (mühimmat kapsülü) lot numarası>",
   "ambient_temperature_c": <ortam sıcaklığı, santigrat derece, ondalıklı sayı>,
@@ -171,6 +173,25 @@ def _safe_int(value: Any) -> int | None:
     try:
         return int(float(value))
     except (TypeError, ValueError):
+        return None
+
+
+def _safe_revision_number(value: Any) -> int | None:
+    """`revision_number` alanını esnek biçimde ayrıştırır: hem düz sayı
+    (2), hem de "Rev-02", "Rev 2", "Revizyon: 3" gibi metinsel biçimleri
+    kabul eder (yalnızca içindeki rakamları alır)."""
+    if value is None or value == "":
+        return None
+    number = _safe_int(value)
+    if number is not None:
+        return number
+
+    digits = re.findall(r"\d+", str(value))
+    if not digits:
+        return None
+    try:
+        return int(digits[0])
+    except ValueError:
         return None
 
 
@@ -304,6 +325,11 @@ def extract_document_data(
     if defect_quantity_raw is not None and defect_quantity_raw != "" and defect_quantity is None:
         warnings.append(f"Fire/ıskarta adedi sayıya çevrilemedi: '{defect_quantity_raw}'")
 
+    revision_number_raw = raw_data.get("revision_number")
+    revision_number = _safe_revision_number(revision_number_raw)
+    if revision_number_raw is not None and revision_number_raw != "" and revision_number is None:
+        warnings.append(f"Revizyon no sayıya çevrilemedi: '{revision_number_raw}'")
+
     table_rows = raw_data.get("table_rows")
     if not isinstance(table_rows, list):
         table_rows = []
@@ -317,6 +343,7 @@ def extract_document_data(
         caliber=caliber,
         quantity=quantity,
         defect_quantity=defect_quantity,
+        revision_number=revision_number,
         gunpowder_lot_no=_clean_str(raw_data.get("gunpowder_lot_no")),
         primer_lot_no=_clean_str(raw_data.get("primer_lot_no")),
         ambient_temperature_c=_safe_float(raw_data.get("ambient_temperature_c")),

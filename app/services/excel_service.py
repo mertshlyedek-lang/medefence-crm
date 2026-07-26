@@ -89,6 +89,10 @@ def build_extraction_excel(
             "Fire/Iskarta Adedi",
             extraction.defect_quantity if extraction.defect_quantity is not None else "-",
         ),
+        (
+            "Revizyon No",
+            extraction.revision_number if getattr(extraction, "revision_number", None) else "-",
+        ),
         ("Barut Lot No", extraction.gunpowder_lot_no or "-"),
         ("Kapsül Lot No", extraction.primer_lot_no or "-"),
         (
@@ -151,6 +155,7 @@ def export_lots_to_excel(
             "Fire Oranı (%)": (
                 round(lot.defect_quantity / lot.quantity * 100, 2) if lot.quantity else 0.0
             ),
+            "Revizyon No": lot.revision_number,
             "Üretim Tarihi": lot.production_date.isoformat(),
             "Makine No": lot.machine_no,
             "Vardiya": lot.shift.value,
@@ -200,7 +205,8 @@ def import_lots_from_excel(
 
     Zorunlu sütunlar: `caliber`, `machine_no`, `shift`, `quantity`,
     `production_date`. Opsiyonel sütunlar: `lot_number` (boşsa otomatik
-    üretilir), `status` (boşsa `URETIMDE`). Her satır bağımsız bir
+    üretilir), `status` (boşsa `URETIMDE`), `defect_quantity` (boşsa 0),
+    `revision_number` (boşsa 1). Her satır bağımsız bir
     SAVEPOINT içinde işlenir; bir satırdaki hata yalnızca o satırı etkiler,
     önceki başarılı satırları geri almaz (kısmi başarı / partial success).
     """
@@ -279,6 +285,12 @@ def import_lots_from_excel(
                     if defect_quantity_value is not None and not pd.isna(defect_quantity_value)
                     else 0
                 )
+                revision_number_value = row.get("revision_number")
+                revision_number = (
+                    int(revision_number_value)
+                    if revision_number_value is not None and not pd.isna(revision_number_value)
+                    else 1
+                )
                 production_date = (
                     production_date_value.date()
                     if hasattr(production_date_value, "date")
@@ -287,7 +299,11 @@ def import_lots_from_excel(
 
                 lot_number_value = _row_value(row, "lot_number")
                 lot_number = lot_number_value or lot_service.generate_lot_number(
-                    db, machine_no=machine_no, shift=shift, production_date=production_date
+                    db,
+                    machine_no=machine_no,
+                    shift=shift,
+                    production_date=production_date,
+                    revision_number=revision_number,
                 )
 
                 status_value = _row_value(row, "status")
@@ -298,6 +314,7 @@ def import_lots_from_excel(
                     caliber=caliber,
                     quantity=quantity,
                     defect_quantity=defect_quantity,
+                    revision_number=revision_number,
                     production_date=production_date,
                     machine_no=machine_no,
                     shift=shift,

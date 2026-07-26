@@ -55,6 +55,7 @@ def generate_lot(
             quantity=payload.quantity,
             operator=current_user,
             defect_quantity=payload.defect_quantity,
+            revision_number=payload.revision_number,
         )
     except InvalidMachineNoError as exc:
         raise HTTPException(

@@ -112,6 +112,16 @@ class ProductionLot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         Integer, nullable=False, default=0, server_default="0"
     )
 
+    # Aynı fiziksel evrağın/lotun tekrar işlenmesi (rework) durumunda
+    # kaçıncı revizyon olduğunu belirtir (örn. "Rev-02" -> 2). Operatör
+    # tarafından manuel lot üretim formunda veya OCR inceleme adımında
+    # girilir; varsayılan 1'dir (ilk/tek revizyon). 1'den büyükse
+    # `lot_number` sonuna "-R{revision_number:02d}" olarak eklenir (bkz.
+    # `lot_service.create_production_lot`).
+    revision_number: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
+
     # Lotu üreten operatör. Kullanıcı silinirse geçmiş üretim kaydı
     # kaybolmamalı, bu yüzden ON DELETE SET NULL kullanılıyor.
     operator_id: Mapped[uuid.UUID | None] = mapped_column(

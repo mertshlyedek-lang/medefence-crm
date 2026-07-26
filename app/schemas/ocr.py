@@ -27,6 +27,16 @@ class DocumentExtractionResult(BaseModel):
     caliber: CaliberEnum | None = None
     quantity: int | None = None
     defect_quantity: int | None = Field(default=None, description="Fire/ıskarta (hatalı) adedi")
+    revision_number: int | None = Field(
+        default=None,
+        ge=1,
+        le=99,
+        description=(
+            "Revizyon No / Revizyon Sayısı (örn. Rev-01, Rev-02). Belgede el "
+            "yazısıyla belirtilmişse AI tarafından okunur; okunamazsa "
+            "kullanıcı inceleme adımında (Adım 2) elle girer/düzeltir."
+        ),
+    )
     gunpowder_lot_no: str | None = Field(default=None, description="Barut lot numarası")
     primer_lot_no: str | None = Field(default=None, description="Kapsül lot numarası")
     ambient_temperature_c: float | None = Field(default=None, description="Ortam sıcaklığı (°C)")
@@ -41,6 +51,19 @@ class DocumentExtractionResult(BaseModel):
     raw_ai_response: dict[str, Any] = Field(
         default_factory=dict, description="Denetim (audit) amaçlı AI'ın ham JSON yanıtı"
     )
+
+
+class OCRFinalizeRequest(DocumentExtractionResult):
+    """`POST /ocr/finalize` istek gövdesi (Adım 3): kullanıcının Adım 1'de AI
+    ile taranan ve Adım 2'de tabloda inceleyip gerektiğinde düzenlediği
+    veriyi taşır. `DocumentExtractionResult`'tan farklı olarak lot
+    oluşturmak için zorunlu olan alanlar burada artık `None` olamaz."""
+
+    machine_no: str = Field(..., max_length=50)
+    shift: ShiftEnum
+    caliber: CaliberEnum
+    quantity: int = Field(..., ge=0)
+    revision_number: int = Field(default=1, ge=1, le=99)
 
 
 class OCRProcessResult(BaseModel):

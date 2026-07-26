@@ -8,7 +8,7 @@ from app.schemas.lot import (
     LotStatusUpdateRequest,
     LotTraceabilityRead,
 )
-from app.schemas.ocr import DocumentExtractionResult, OCRProcessResult
+from app.schemas.ocr import DocumentExtractionResult, OCRFinalizeRequest, OCRProcessResult
 from app.schemas.user import UserBase, UserCreate, UserRead
 
 __all__ = [
@@ -23,6 +23,7 @@ __all__ = [
     "UserCreate",
     "UserRead",
     "DocumentExtractionResult",
+    "OCRFinalizeRequest",
     "OCRProcessResult",
     "ExcelImportError",
     "ExcelImportResult",
