@@ -227,6 +227,29 @@ Her koli barkodu okutma denemesinin (kabul VEYA red) denetim (audit) kaydı.
   Bu varsayılan değerler `.env` üzerinden özelleştirilebilir; **üretimde ilk
   girişten hemen sonra şifrenin değiştirilmesi şiddetle önerilir.**
 
+- **Yeniden deneme (retry) ile dayanıklılık:** Render (ve benzeri PaaS'lar)
+  yeni oluşturulan bir veritabanını web servisiyle neredeyse aynı anda
+  ayağa kaldırabilir; bu durumda veritabanı, uygulama başladığı anda henüz
+  bağlantı kabul etmeye hazır olmayabilir. Bu yüzden başlangıç DB işlemleri
+  (tablo oluşturma + admin seed), üstel bekleme ile (1s, 2s, 4s, 8s
+  aralıklarla, toplam 5 deneme) tekrar denenir; tek seferlik geçici bir
+  bağlantı hatası artık kalıcı olarak "admin hiç oluşmadı" durumuna yol
+  açmaz. Tüm denemeler başarısız olsa bile uygulama çökmez (yalnızca
+  veritabanına bağımlı istekler veritabanı erişilebilir olana kadar hata
+  verir); Render loglarında `Veritabanı başlangıç işlemleri başarısız
+  (deneme N/5)` uyarıları görülebilir.
+
+  **Sorun giderme — "yeni veritabanında giriş yapılamıyor":** Eğer birkaç
+  yeniden deneme sonrasında da admin oluşmuyorsa, en sık nedenler:
+  1. `DATABASE_URL` Render'da web servisine hâlâ bağlanmamış/yanlış
+     kopyalanmış olabilir (bkz. yukarıdaki "Veritabanı Bağlantısı ve
+     Render Dağıtımı" bölümü).
+  2. Son commit henüz deploy edilmemiş olabilir — Render'da manuel bir
+     "Deploy latest commit" / servis yeniden başlatma deneyin.
+  3. Acil durumda `scripts/create_initial_admin.py` script'i (Render'ın
+     Shell özelliğiyle veya `DATABASE_URL`'i yerel ortamınıza kopyalayıp)
+     çalıştırılarak admin manuel olarak da oluşturulabilir.
+
 ## Veritabanı Bağlantısı ve Render Dağıtımı
 
 `app/core/config.py` içindeki `SQLALCHEMY_DATABASE_URI`, aşağıdaki öncelik
@@ -676,6 +699,7 @@ Test dosyaları:
 - `tests/test_pallets.py` — Paletleme modülü: KK iş emri tanımlama (rol kısıtı, yinelenen palet/lot, bilinmeyen lot doğrulaması), koli okutma (kabul, lot izinsiz, kota aşımı, bilinmeyen barkod, sonek çözümleme), reçete tamamlanınca otomatik bitiş, rol bazlı erişim.
 - `tests/test_barcode.py` — Koli etiketi üretimi: Code128/QR PNG çıktısı, revizyon soneki içeren lot numaraları, bilinmeyen lot (404), desteklenmeyen format (422), rol erişimi.
 - `tests/test_enum_types.py`, `tests/test_config.py`, `tests/test_startup_seed.py` — PostgreSQL enum uyumluluğu, `DATABASE_URL`/SQLite fallback çözümlemesi ve otomatik admin oluşturma regresyon testleri.
+- `tests/test_startup_retry.py` — başlangıç veritabanı işlemlerinin (tablo oluşturma + admin seed) geçici bağlantı hatalarından üstel bekleme ile toparlandığını ve tüm denemeler tükense bile uygulamanın çökmediğini doğrular (Render'da yeni oluşturulan veritabanının henüz hazır olmama senaryosu).
 
 ## Yeni Migration Oluşturma
 

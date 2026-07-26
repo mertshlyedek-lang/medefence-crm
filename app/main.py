@@ -1,4 +1,5 @@
 """FastAPI uygulama giriş noktası (entry point)."""
+import asyncio
 import hashlib
 import logging
 from collections.abc import AsyncIterator
@@ -18,6 +19,16 @@ from app.services.user_service import seed_default_admin
 
 logger = logging.getLogger(__name__)
 
+# Render (ve benzeri PaaS'lar) yeni oluşturulan bir veritabanını web
+# servisiyle yaklaşık aynı anda ayağa kaldırabilir; bu durumda uygulama,
+# veritabanı henüz bağlantı kabul etmeye hazır olmadan önce başlayabilir.
+# Bu yüzden başlangıç DB işlemleri (tablo oluşturma + admin seed), üstel
+# bekleme (exponential backoff) ile birkaç kez denenir; tek seferlik bir
+# bağlantı hatası artık kalıcı olarak "admin hiç oluşmadı" durumuna yol
+# açmaz.
+_STARTUP_DB_MAX_ATTEMPTS = 5
+_STARTUP_DB_RETRY_DELAYS_SECONDS = (1, 2, 4, 8)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -29,29 +40,52 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
        migrasyonlarının ayrıca çalıştırılmadığı ortamlarda (örn. Render'da
        `alembic upgrade head` build adımına eklenmemişse) uygulamanın
        "relation does not exist" hatasıyla çökmesini önler.
-    2. Veritabanında hiç kullanıcı yoksa (örn. sıfırdan oluşturulan bir
-       veritabanı) giriş yapılabilmesi için varsayılan bir Admin
-       kullanıcısı otomatik (auto-seed) oluşturulur.
+    2. Veritabanında hiç kullanıcı yoksa (örn. Render'da yeni oluşturulan
+       bir veritabanı) giriş yapılabilmesi için varsayılan bir Admin
+       kullanıcısı (`DEFAULT_ADMIN_EMAIL` / `DEFAULT_ADMIN_PASSWORD`)
+       otomatik (auto-seed) oluşturulur.
 
     Her iki adım da `get_db` bağımlılığı üzerinden (varsa test/override
     session'ı da dahil olmak üzere) alınan bir oturumla çalışır, böylece
     testlerde gerçek PostgreSQL'e bağlanmaya çalışılmaz; `create_all` de
     aynı oturumun bağlı olduğu engine üzerinden (`db.get_bind()`) çalıştırılır.
+
+    Veritabanı henüz hazır değilse (örn. yeni oluşturulan bir Render
+    Postgres'i ilk saniyelerde bağlantı kabul etmiyorsa), işlem üstel
+    bekleme ile en fazla `_STARTUP_DB_MAX_ATTEMPTS` kez tekrar denenir.
     """
     db_dependency = app.dependency_overrides.get(get_db, get_db)
-    db_generator = db_dependency()
-    db = next(db_generator)
-    try:
-        Base.metadata.create_all(bind=db.get_bind())
-    except Exception:  # pragma: no cover - beklenmedik DB hatalarında uygulamayı düşürme
-        logger.exception("Veritabanı tabloları oluşturulurken hata oluştu.")
 
-    try:
-        seed_default_admin(db)
-    except Exception:  # pragma: no cover - beklenmedik DB hatalarında uygulamayı düşürme
-        logger.exception("Varsayılan admin kullanıcısı oluşturulurken hata oluştu.")
-    finally:
-        db_generator.close()
+    for attempt in range(1, _STARTUP_DB_MAX_ATTEMPTS + 1):
+        db_generator = db_dependency()
+        try:
+            db = next(db_generator)
+            Base.metadata.create_all(bind=db.get_bind())
+            seed_default_admin(db)
+            break  # başarılı: retry döngüsünden çık
+        except Exception as exc:  # pragma: no cover - beklenmedik DB hatalarında uygulamayı düşürme
+            is_last_attempt = attempt == _STARTUP_DB_MAX_ATTEMPTS
+            if is_last_attempt:
+                logger.exception(
+                    "Veritabanı başlangıç işlemleri (tablo oluşturma / admin seed) "
+                    "%d denemenin tümünde başarısız oldu; uygulama yine de başlatılıyor "
+                    "(giriş/API istekleri veritabanı erişilebilir olana kadar hata verebilir).",
+                    _STARTUP_DB_MAX_ATTEMPTS,
+                )
+            else:
+                delay = _STARTUP_DB_RETRY_DELAYS_SECONDS[attempt - 1]
+                logger.warning(
+                    "Veritabanı başlangıç işlemleri başarısız (deneme %d/%d): %s. "
+                    "%d saniye sonra tekrar denenecek.",
+                    attempt,
+                    _STARTUP_DB_MAX_ATTEMPTS,
+                    exc,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+        finally:
+            db_generator.close()
+
     yield
 
 
