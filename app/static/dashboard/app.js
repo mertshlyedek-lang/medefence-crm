@@ -6,6 +6,8 @@ const state = {
   username: localStorage.getItem("medefence_username") || null,
   role: localStorage.getItem("medefence_role") || null,
   ocrFile: null,
+  ocrExtraction: null,
+  ocrFinalizeResult: null,
 };
 
 document.getElementById("api-base-label").textContent = window.location.origin + API_BASE;
@@ -126,8 +128,27 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
     document.querySelectorAll(".content-section").forEach((sec) => sec.classList.add("hidden"));
     document.getElementById(`section-${activeSection}`).classList.remove("hidden");
     refreshCurrentSection();
+    closeSidebar();
   });
 });
+
+// ---------------------------------------------------------------------
+// Mobil açılır (off-canvas) sol menü
+// ---------------------------------------------------------------------
+const sidebarEl = document.getElementById("sidebar");
+const sidebarBackdropEl = document.getElementById("sidebar-backdrop");
+
+function openSidebar() {
+  sidebarEl.classList.add("sidebar-open");
+  sidebarBackdropEl.classList.remove("hidden");
+}
+function closeSidebar() {
+  sidebarEl.classList.remove("sidebar-open");
+  sidebarBackdropEl.classList.add("hidden");
+}
+document.getElementById("sidebar-open-btn").addEventListener("click", openSidebar);
+document.getElementById("sidebar-close-btn").addEventListener("click", closeSidebar);
+sidebarBackdropEl.addEventListener("click", closeSidebar);
 
 function refreshCurrentSection() {
   loadKpiSummary();
@@ -265,6 +286,7 @@ document.getElementById("lot-generate-form").addEventListener("submit", async (e
       machine_no: document.getElementById("lot-machine").value.trim(),
       shift: document.getElementById("lot-shift").value,
       quantity: Number(document.getElementById("lot-quantity").value || 0),
+      revision_number: Number(document.getElementById("lot-revision").value || 1),
     };
     const res = await apiFetch("/lots/generate", {
       method: "POST",
@@ -283,7 +305,7 @@ document.getElementById("lot-generate-form").addEventListener("submit", async (e
 
 async function loadLots() {
   const tbody = document.getElementById("lots-table-body");
-  tbody.innerHTML = `<tr><td class="py-3 text-slate-400" colspan="9">Yükleniyor...</td></tr>`;
+  tbody.innerHTML = `<tr><td class="py-3 text-slate-400" colspan="10">Yükleniyor...</td></tr>`;
   try {
     const res = await apiFetch(`/lots/?${currentFilters().toString()}&limit=100`);
     const lots = await res.json();
@@ -292,6 +314,7 @@ async function loadLots() {
         .map(
           (lot) => `<tr class="border-t border-slate-100">
             <td class="py-1.5 font-semibold">${lot.lot_number}</td>
+            <td>${lot.revision_number > 1 ? `Rev-${String(lot.revision_number).padStart(2, "0")}` : "-"}</td>
             <td>${lot.caliber}</td>
             <td>${lot.machine_no}</td>
             <td>${lot.shift}</td>
@@ -302,9 +325,9 @@ async function loadLots() {
             <td>${renderStatusActions(lot)}</td>
           </tr>`
         )
-        .join("") || `<tr><td class="py-3 text-slate-400" colspan="9">Kayıt bulunamadı</td></tr>`;
+        .join("") || `<tr><td class="py-3 text-slate-400" colspan="10">Kayıt bulunamadı</td></tr>`;
   } catch (err) {
-    tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="9">${err.message}</td></tr>`;
+    tbody.innerHTML = `<tr><td class="py-3 text-rose-600" colspan="10">${err.message}</td></tr>`;
   }
 }
 
@@ -342,11 +365,17 @@ async function updateLotStatus(lotNumber, newStatus) {
 }
 
 // ---------------------------------------------------------------------
-// Evrak Yükle (OCR)
+// Evrak Yükle (OCR) — 3 Adımlı Mobil Akış:
+//   1. Fotoğrafı Tara (Gemini/GPT-4o OCR)  -> POST /ocr/extract
+//   2. Çıkarılan Verileri Kontrol Et/Düzenle (istemci tarafı, düzenlenebilir form)
+//   3. Excel İndir / Lot Oluştur           -> POST /ocr/finalize
 // ---------------------------------------------------------------------
 const dropzone = document.getElementById("ocr-dropzone");
 const ocrFileInput = document.getElementById("ocr-file-input");
-const ocrUploadBtn = document.getElementById("ocr-upload-btn");
+const ocrPdfInput = document.getElementById("ocr-pdf-input");
+const ocrScanBtn = document.getElementById("ocr-scan-btn");
+const ocrReviewPanel = document.getElementById("ocr-review-panel");
+const ocrFinalizePanel = document.getElementById("ocr-finalize-panel");
 
 dropzone.addEventListener("click", () => ocrFileInput.click());
 ["dragenter", "dragover"].forEach((evt) =>
@@ -368,40 +397,157 @@ dropzone.addEventListener("drop", (e) => {
 ocrFileInput.addEventListener("change", (e) => {
   if (e.target.files[0]) setOcrFile(e.target.files[0]);
 });
+ocrPdfInput.addEventListener("change", (e) => {
+  if (e.target.files[0]) setOcrFile(e.target.files[0]);
+});
 
 function setOcrFile(file) {
   state.ocrFile = file;
-  dropzone.querySelector("p.font-semibold").textContent = `Seçildi: ${file.name}`;
-  ocrUploadBtn.disabled = false;
+  document.getElementById("ocr-dropzone-label").textContent = `Seçildi: ${file.name}`;
+  ocrScanBtn.disabled = false;
+  resetOcrFlowFromStep(2); // yeni fotoğraf seçilirse önceki inceleme/sonuç adımlarını sıfırla
 }
 
-ocrUploadBtn.addEventListener("click", async () => {
+function setStepBadgeDone(stepNumber, done) {
+  document.getElementById(`ocr-step${stepNumber}-badge`).classList.toggle("step-done", done);
+}
+
+function resetOcrFlowFromStep(fromStep) {
+  if (fromStep <= 2) {
+    ocrReviewPanel.classList.add("hidden");
+    setStepBadgeDone(1, false);
+  }
+  if (fromStep <= 3) {
+    ocrFinalizePanel.classList.add("hidden");
+    document.getElementById("ocr-download-btn").classList.add("hidden");
+    document.getElementById("ocr-finalize-status").textContent = "";
+    setStepBadgeDone(2, false);
+    state.ocrFinalizeResult = null;
+  }
+}
+
+// --- ADIM 1: Fotoğrafı Tara ---------------------------------------------
+ocrScanBtn.addEventListener("click", async () => {
   const statusEl = document.getElementById("ocr-status");
-  const resultPanel = document.getElementById("ocr-result-panel");
   if (!state.ocrFile) return;
 
-  statusEl.textContent = "AI ile okunuyor, lütfen bekleyin...";
+  statusEl.textContent = "AI ile taranıyor, lütfen bekleyin...";
   statusEl.className = "text-sm mt-3 text-slate-500";
-  resultPanel.classList.add("hidden");
+  ocrScanBtn.disabled = true;
+  resetOcrFlowFromStep(2);
 
   const formData = new FormData();
   formData.append("file", state.ocrFile);
-  const machineOverride = document.getElementById("ocr-machine-override").value.trim();
-  const shiftOverride = document.getElementById("ocr-shift-override").value;
-  const caliberOverride = document.getElementById("ocr-caliber-override").value;
-  const quantityOverride = document.getElementById("ocr-quantity-override").value;
-  if (machineOverride) formData.append("machine_no_override", machineOverride);
-  if (shiftOverride) formData.append("shift_override", shiftOverride);
-  if (caliberOverride) formData.append("caliber_override", caliberOverride);
-  if (quantityOverride) formData.append("quantity_override", quantityOverride);
 
   try {
-    const res = await apiFetch("/ocr/process-document", { method: "POST", body: formData });
-    const data = await res.json();
-    statusEl.textContent = `✔ Lot oluşturuldu: ${data.lot.lot_number}`;
+    const res = await apiFetch("/ocr/extract", { method: "POST", body: formData });
+    const extraction = await res.json();
+    state.ocrExtraction = extraction;
+    statusEl.textContent = "✔ Tarama tamamlandı. Lütfen aşağıdaki verileri kontrol edin.";
     statusEl.className = "text-sm mt-3 text-emerald-600 font-semibold";
-    renderOcrResult(data);
-    resultPanel.classList.remove("hidden");
+    setStepBadgeDone(1, true);
+    populateOcrReviewForm(extraction);
+    ocrReviewPanel.classList.remove("hidden");
+    ocrFinalizePanel.classList.remove("hidden");
+    ocrReviewPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    statusEl.textContent = `✖ ${err.message}`;
+    statusEl.className = "text-sm mt-3 text-rose-600 font-semibold";
+  } finally {
+    ocrScanBtn.disabled = false;
+  }
+});
+
+// --- ADIM 2: Çıkarılan Verileri Kontrol Et / Düzenle --------------------
+function populateOcrReviewForm(ex) {
+  document.getElementById("ocr2-machine").value = ex.machine_no || "";
+  document.getElementById("ocr2-shift").value = ex.shift || "X";
+  document.getElementById("ocr2-caliber").value = ex.caliber || "9x19mm";
+  document.getElementById("ocr2-quantity").value = ex.quantity ?? "";
+  document.getElementById("ocr2-defect").value = ex.defect_quantity ?? 0;
+  document.getElementById("ocr2-revision").value = ex.revision_number ?? 1;
+  document.getElementById("ocr2-gunpowder").value = ex.gunpowder_lot_no || "";
+  document.getElementById("ocr2-primer").value = ex.primer_lot_no || "";
+  document.getElementById("ocr2-temp").value = ex.ambient_temperature_c ?? "";
+  document.getElementById("ocr2-humidity").value = ex.ambient_humidity_percent ?? "";
+  document.getElementById("ocr2-notes").value = ex.operator_notes || "";
+
+  const warningsEl = document.getElementById("ocr-warnings");
+  if (ex.confidence_warnings && ex.confidence_warnings.length) {
+    warningsEl.textContent = `⚠ AI'ın emin olamadığı alanlar (lütfen kontrol edin): ${ex.confidence_warnings.join(" · ")}`;
+    warningsEl.classList.remove("hidden");
+  } else {
+    warningsEl.classList.add("hidden");
+  }
+
+  const preview = document.getElementById("ocr2-table-preview");
+  if (ex.table_rows && ex.table_rows.length) {
+    const columns = Object.keys(ex.table_rows[0]);
+    preview.innerHTML = `<table class="w-full min-w-[420px]"><thead><tr class="text-left text-slate-400">${columns
+      .map((c) => `<th class="py-1 pr-3">${escapeHtml(c)}</th>`)
+      .join("")}</tr></thead><tbody>${ex.table_rows
+      .map(
+        (row) =>
+          `<tr class="border-t border-slate-100">${columns
+            .map((c) => `<td class="py-1 pr-3">${escapeHtml(row[c])}</td>`)
+            .join("")}</tr>`
+      )
+      .join("")}</tbody></table>`;
+  } else {
+    preview.innerHTML = `<p class="text-slate-400">Belgede ayrı tablo satırı bulunamadı.</p>`;
+  }
+}
+
+function readOcrReviewForm() {
+  const ex = state.ocrExtraction || {};
+  return {
+    ...ex,
+    machine_no: document.getElementById("ocr2-machine").value.trim(),
+    shift: document.getElementById("ocr2-shift").value,
+    caliber: document.getElementById("ocr2-caliber").value,
+    quantity: Number(document.getElementById("ocr2-quantity").value || 0),
+    defect_quantity: Number(document.getElementById("ocr2-defect").value || 0),
+    revision_number: Number(document.getElementById("ocr2-revision").value || 1),
+    gunpowder_lot_no: document.getElementById("ocr2-gunpowder").value.trim() || null,
+    primer_lot_no: document.getElementById("ocr2-primer").value.trim() || null,
+    ambient_temperature_c: document.getElementById("ocr2-temp").value
+      ? Number(document.getElementById("ocr2-temp").value)
+      : null,
+    ambient_humidity_percent: document.getElementById("ocr2-humidity").value
+      ? Number(document.getElementById("ocr2-humidity").value)
+      : null,
+    operator_notes: document.getElementById("ocr2-notes").value.trim() || null,
+  };
+}
+
+// --- ADIM 3: Excel İndir / Lot Oluştur -----------------------------------
+document.getElementById("ocr-finalize-btn").addEventListener("click", async () => {
+  const statusEl = document.getElementById("ocr-finalize-status");
+  const downloadBtn = document.getElementById("ocr-download-btn");
+  const payload = readOcrReviewForm();
+
+  if (!payload.machine_no || !payload.shift || !payload.caliber) {
+    statusEl.textContent = "✖ Makine No, Vardiya ve Kalibre alanları zorunludur.";
+    statusEl.className = "text-sm mt-3 text-rose-600 font-semibold";
+    return;
+  }
+
+  statusEl.textContent = "Lot oluşturuluyor ve Excel üretiliyor...";
+  statusEl.className = "text-sm mt-3 text-slate-500";
+  downloadBtn.classList.add("hidden");
+
+  try {
+    const res = await apiFetch("/ocr/finalize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    state.ocrFinalizeResult = data;
+    setStepBadgeDone(2, true);
+    statusEl.textContent = `✔ Lot oluşturuldu: ${data.lot.lot_number} (Revizyon: ${data.lot.revision_number})`;
+    statusEl.className = "text-sm mt-3 text-emerald-600 font-semibold";
+    downloadBtn.classList.remove("hidden");
     loadLots();
   } catch (err) {
     statusEl.textContent = `✖ ${err.message}`;
@@ -409,30 +555,23 @@ ocrUploadBtn.addEventListener("click", async () => {
   }
 });
 
-function renderOcrResult(data) {
-  const c = document.getElementById("ocr-result-content");
-  const ex = data.extraction;
-  const warnings = ex.confidence_warnings.length
-    ? `<div class="text-amber-600 text-xs mt-2">⚠ ${ex.confidence_warnings.map(escapeHtml).join(" · ")}</div>`
-    : "";
-  c.innerHTML = `
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-      <div><span class="form-label">Lot No</span>${data.lot.lot_number}</div>
-      <div><span class="form-label">Makine</span>${data.lot.machine_no}</div>
-      <div><span class="form-label">Vardiya</span>${data.lot.shift}</div>
-      <div><span class="form-label">Kalibre</span>${data.lot.caliber}</div>
-      <div><span class="form-label">Miktar</span>${data.lot.quantity}</div>
-      <div><span class="form-label">Fire</span>${data.lot.defect_quantity}</div>
-      <div><span class="form-label">Barut Lot</span>${data.lot.gunpowder_lot_no || "-"}</div>
-      <div><span class="form-label">Kapsül Lot</span>${data.lot.primer_lot_no || "-"}</div>
-      <div><span class="form-label">Sıcaklık</span>${data.lot.ambient_temperature_c ?? "-"}°C</div>
-      <div><span class="form-label">Nem</span>${data.lot.ambient_humidity_percent ?? "-"}%</div>
-    </div>
-    ${data.lot.operator_notes ? `<p class="mt-2"><span class="form-label">Operatör Notu</span>${escapeHtml(data.lot.operator_notes)}</p>` : ""}
-    ${warnings}
-    <button class="btn-secondary mt-3" onclick="downloadOcrExcel('${data.excel_file_base64}', '${data.excel_file_name}')">⬇ Üretilen Excel'i indir</button>
-  `;
-}
+document.getElementById("ocr-download-btn").addEventListener("click", () => {
+  if (!state.ocrFinalizeResult) return;
+  downloadOcrExcel(state.ocrFinalizeResult.excel_file_base64, state.ocrFinalizeResult.excel_file_name);
+});
+
+document.getElementById("ocr-restart-btn").addEventListener("click", () => {
+  state.ocrFile = null;
+  state.ocrExtraction = null;
+  state.ocrFinalizeResult = null;
+  ocrFileInput.value = "";
+  ocrPdfInput.value = "";
+  ocrScanBtn.disabled = true;
+  document.getElementById("ocr-dropzone-label").textContent = "Fotoğraf çekmek veya galeriden seçmek için dokunun";
+  document.getElementById("ocr-status").textContent = "";
+  resetOcrFlowFromStep(2);
+  document.getElementById("section-ocr").scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
 function downloadOcrExcel(base64, fileName) {
   const byteChars = atob(base64);

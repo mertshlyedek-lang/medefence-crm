@@ -1,8 +1,39 @@
 /* Medefence CRM & MES - Yönetici Paneli (Tailwind CDN tamamlayıcı stiller) */
 
+html, body { overflow-x: hidden; }
+
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 9999px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Mobil off-canvas sol menü: varsayılan olarak ekran dışında (-translate-x-full),
+   "sidebar-open" sınıfı eklendiğinde görünür hale gelir. lg (≥1024px) ve
+   üzerinde menü zaten sabit (static) konumlandığı için bu kural etkisizdir. */
+.sidebar-open { transform: translateX(0) !important; }
+
+/* Adım göstergesi (OCR 3 adımlı akış) */
+.step-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 9999px;
+  background: #0f172a;
+  color: #67e8f9;
+  font-weight: 800;
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+.step-badge.step-done {
+  background: #059669;
+  color: #fff;
+}
 
 .nav-item {
   color: #cbd5e1;
@@ -113,6 +144,14 @@
 .dropzone:hover, .dropzone.dragover {
   border-color: #06b6d4;
   background: #ecfeff;
+}
+@media (max-width: 480px) {
+  .dropzone { padding: 1.75rem 0.75rem; }
+}
+
+textarea.form-input {
+  resize: vertical;
+  min-height: 4.5rem;
 }
 
 .status-pill {

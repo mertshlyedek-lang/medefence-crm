@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0" />
 <title>Medefence CRM & MES · Yönetici Paneli</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
@@ -33,8 +33,8 @@
 <body class="bg-slate-100 text-slate-800 font-sans antialiased">
 
   <!-- ============ GİRİŞ EKRANI ============ -->
-  <div id="login-screen" class="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-700">
-    <div class="w-full max-w-sm bg-white/95 backdrop-blur rounded-2xl shadow-2xl p-8">
+  <div id="login-screen" class="min-h-screen flex items-center justify-center bg-gradient-to-br from-navy-950 via-navy-900 to-navy-700 px-4">
+    <div class="w-full max-w-sm bg-white/95 backdrop-blur rounded-2xl shadow-2xl p-6 sm:p-8">
       <div class="flex flex-col items-center mb-6">
         <div class="h-14 w-14 rounded-xl bg-gradient-to-br from-navy-800 to-turquoise-500 flex items-center justify-center text-white font-bold text-xl mb-3">MC</div>
         <h1 class="text-xl font-bold text-navy-900">Medefence CRM &amp; MES</h1>
@@ -44,16 +44,16 @@
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Kullanıcı Adı</label>
           <input id="login-username" type="text" required autocomplete="username"
-            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-turquoise-400" />
+            class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-turquoise-400" />
         </div>
         <div>
           <label class="block text-xs font-semibold text-slate-600 mb-1">Şifre</label>
           <input id="login-password" type="password" required autocomplete="current-password"
-            class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-turquoise-400" />
+            class="w-full rounded-lg border border-slate-300 px-3 py-2.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-turquoise-400" />
         </div>
         <p id="login-error" class="text-sm text-red-600 hidden"></p>
         <button type="submit"
-          class="w-full rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-semibold py-2.5 text-sm transition">
+          class="w-full rounded-lg bg-navy-900 hover:bg-navy-800 text-white font-semibold py-3 sm:py-2.5 text-sm transition">
           Giriş Yap
         </button>
       </form>
@@ -62,34 +62,38 @@
   </div>
 
   <!-- ============ ANA PANEL ============ -->
-  <div id="app-shell" class="hidden min-h-screen flex">
+  <div id="app-shell" class="hidden min-h-screen lg:flex">
 
-    <!-- Sol Menü -->
-    <aside class="w-64 shrink-0 bg-navy-950 text-slate-200 flex flex-col">
+    <!-- Mobilde menü açıkken arkayı karartan katman -->
+    <div id="sidebar-backdrop" class="hidden fixed inset-0 bg-black/50 z-30 lg:hidden"></div>
+
+    <!-- Sol Menü (mobilde off-canvas, lg ve üzerinde sabit) -->
+    <aside id="sidebar" class="sidebar fixed inset-y-0 left-0 z-40 w-72 -translate-x-full lg:static lg:translate-x-0 lg:w-64 shrink-0 bg-navy-950 text-slate-200 flex flex-col transition-transform duration-200 ease-out">
       <div class="h-16 flex items-center gap-3 px-5 border-b border-white/10">
-        <div class="h-9 w-9 rounded-lg bg-gradient-to-br from-turquoise-400 to-navy-700 flex items-center justify-center font-bold text-sm">MC</div>
-        <div>
-          <p class="text-sm font-semibold leading-tight">Medefence</p>
+        <div class="h-9 w-9 rounded-lg bg-gradient-to-br from-turquoise-400 to-navy-700 flex items-center justify-center font-bold text-sm shrink-0">MC</div>
+        <div class="min-w-0">
+          <p class="text-sm font-semibold leading-tight truncate">Medefence</p>
           <p class="text-[11px] text-slate-400 leading-tight">CRM &amp; MES</p>
         </div>
+        <button id="sidebar-close-btn" class="ml-auto lg:hidden text-slate-300 hover:text-white text-xl leading-none px-2 py-1" aria-label="Menüyü kapat">✕</button>
       </div>
-      <nav class="flex-1 py-4 px-3 space-y-1 text-sm" id="sidebar-nav">
-        <button data-section="overview" class="nav-item active-nav w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+      <nav class="flex-1 py-4 px-3 space-y-1 text-sm overflow-y-auto" id="sidebar-nav">
+        <button data-section="overview" class="nav-item active-nav w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>📊</span><span>Genel Bakış</span>
         </button>
-        <button data-section="lots" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+        <button data-section="lots" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>🏭</span><span>Lot Üretim</span>
         </button>
-        <button data-section="ocr" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+        <button data-section="ocr" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>📄</span><span>Evrak Yükle (OCR)</span>
         </button>
-        <button data-section="excel" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+        <button data-section="excel" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>📈</span><span>Excel İşlemleri</span>
         </button>
-        <button data-section="machines" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+        <button data-section="machines" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>⚙️</span><span>Makine Analitiği</span>
         </button>
-        <button data-section="quality" class="nav-item w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition">
+        <button data-section="quality" class="nav-item w-full flex items-center gap-3 px-3 py-3 lg:py-2.5 rounded-lg transition">
           <span>✅</span><span>Kalite Kontrol</span>
         </button>
       </nav>
@@ -97,7 +101,7 @@
         <p class="text-xs text-slate-400">Giriş yapan:</p>
         <p id="current-username" class="text-sm font-semibold">-</p>
         <p id="current-role" class="text-[11px] text-turquoise-300 mb-3">-</p>
-        <button id="logout-btn" class="w-full text-xs bg-white/10 hover:bg-white/20 rounded-lg py-2 transition">Çıkış Yap</button>
+        <button id="logout-btn" class="w-full text-xs bg-white/10 hover:bg-white/20 rounded-lg py-2.5 transition">Çıkış Yap</button>
       </div>
     </aside>
 
@@ -105,19 +109,22 @@
     <div class="flex-1 flex flex-col min-w-0">
 
       <!-- Üst Bar -->
-      <header class="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 shrink-0">
-        <h2 id="page-title" class="text-lg font-bold text-navy-900">Genel Bakış</h2>
-        <div class="flex items-center gap-3">
-          <input id="filter-date-from" type="date" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5" />
-          <span class="text-xs text-slate-400">—</span>
-          <input id="filter-date-to" type="date" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5" />
+      <header class="bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-3 sm:h-16 shrink-0">
+        <div class="flex items-center gap-3 min-w-0">
+          <button id="sidebar-open-btn" class="lg:hidden shrink-0 h-9 w-9 flex items-center justify-center rounded-lg border border-slate-300 text-slate-700" aria-label="Menüyü aç">☰</button>
+          <h2 id="page-title" class="text-lg font-bold text-navy-900 truncate">Genel Bakış</h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+          <input id="filter-date-from" type="date" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 flex-1 min-w-[8.5rem] sm:flex-none sm:min-w-0" />
+          <span class="hidden sm:inline text-xs text-slate-400">—</span>
+          <input id="filter-date-to" type="date" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 flex-1 min-w-[8.5rem] sm:flex-none sm:min-w-0" />
           <input id="filter-machine" type="text" placeholder="Makine no" class="text-xs border border-slate-300 rounded-lg px-2 py-1.5 w-24" />
           <button id="apply-filters-btn" class="text-xs bg-turquoise-500 hover:bg-turquoise-400 text-white font-semibold px-3 py-1.5 rounded-lg transition">Filtrele</button>
         </div>
       </header>
 
       <!-- Canlı Özet Kartları (KPI) -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 px-6 pt-6">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 px-4 sm:px-6 pt-4 sm:pt-6">
         <div class="kpi-card">
           <p class="kpi-label">Toplam Üretim</p>
           <p class="kpi-value" id="kpi-total-quantity">–</p>
@@ -141,7 +148,7 @@
       </div>
 
       <!-- İçerik Bölümleri -->
-      <main class="flex-1 overflow-y-auto p-6 space-y-6">
+      <main class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6">
 
         <!-- GENEL BAKIŞ -->
         <section id="section-overview" class="content-section space-y-6">
@@ -150,12 +157,14 @@
               <div class="flex items-center justify-between mb-3">
                 <h3 class="panel-title">En Çok Hata Veren İlk 3 Makine</h3>
               </div>
-              <table class="w-full text-sm">
-                <thead><tr class="text-left text-slate-400 text-xs uppercase">
-                  <th class="py-1">Makine</th><th>Üretim</th><th>Fire</th><th>Oran</th>
-                </tr></thead>
-                <tbody id="top-defective-machines"></tbody>
-              </table>
+              <div class="overflow-x-auto">
+                <table class="w-full text-sm min-w-[420px]">
+                  <thead><tr class="text-left text-slate-400 text-xs uppercase">
+                    <th class="py-1">Makine</th><th>Üretim</th><th>Fire</th><th>Oran</th>
+                  </tr></thead>
+                  <tbody id="top-defective-machines"></tbody>
+                </table>
+              </div>
             </div>
             <div class="panel">
               <h3 class="panel-title mb-3">Sık Karşılaşılan Duruş Nedenleri</h3>
@@ -164,12 +173,14 @@
           </div>
           <div class="panel">
             <h3 class="panel-title mb-3">Operatörlerin Son Duruş/Gözlem Notları</h3>
-            <table class="w-full text-sm">
-              <thead><tr class="text-left text-slate-400 text-xs uppercase">
-                <th class="py-1">Lot No</th><th>Makine</th><th>Operatör</th><th>Tarih</th><th>Not</th>
-              </tr></thead>
-              <tbody id="recent-notes"></tbody>
-            </table>
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm min-w-[560px]">
+                <thead><tr class="text-left text-slate-400 text-xs uppercase">
+                  <th class="py-1">Lot No</th><th>Makine</th><th>Operatör</th><th>Tarih</th><th>Not</th>
+                </tr></thead>
+                <tbody id="recent-notes"></tbody>
+              </table>
+            </div>
           </div>
           <div class="panel flex flex-wrap items-center gap-3">
             <h3 class="panel-title mr-auto">Konsolide Rapor İndir</h3>
@@ -182,7 +193,7 @@
         <section id="section-lots" class="content-section hidden space-y-6">
           <div class="panel">
             <h3 class="panel-title mb-3">Tek Tıkla Yeni Lot Üret</h3>
-            <form id="lot-generate-form" class="grid grid-cols-2 md:grid-cols-5 gap-3 items-end">
+            <form id="lot-generate-form" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
               <div>
                 <label class="form-label">Kalibre</label>
                 <select id="lot-caliber" class="form-input">
@@ -209,7 +220,11 @@
                 <label class="form-label">Miktar</label>
                 <input id="lot-quantity" type="number" min="0" value="0" class="form-input" />
               </div>
-              <button type="submit" class="btn-primary h-[38px]">+ Lot Üret</button>
+              <div>
+                <label class="form-label" title="Aynı evrağın tekrar işlenmesi (rework) durumunda artırın.">Revizyon No</label>
+                <input id="lot-revision" type="number" min="1" max="99" value="1" class="form-input" />
+              </div>
+              <button type="submit" class="btn-primary h-[42px] col-span-2 sm:col-span-1">+ Lot Üret</button>
             </form>
             <p id="lot-generate-result" class="text-sm mt-3"></p>
           </div>
@@ -219,9 +234,9 @@
               <button class="btn-secondary" onclick="loadLots()">↻ Yenile</button>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-sm">
+              <table class="w-full text-sm min-w-[820px]">
                 <thead><tr class="text-left text-slate-400 text-xs uppercase">
-                  <th class="py-1">Lot No</th><th>Kalibre</th><th>Makine</th><th>Vardiya</th>
+                  <th class="py-1">Lot No</th><th>Rev</th><th>Kalibre</th><th>Makine</th><th>Vardiya</th>
                   <th>Miktar</th><th>Fire</th><th>Durum</th><th>Kaynak</th><th></th>
                 </tr></thead>
                 <tbody id="lots-table-body"></tbody>
@@ -230,28 +245,51 @@
           </div>
         </section>
 
-        <!-- EVRAK YÜKLE (OCR) -->
-        <section id="section-ocr" class="content-section hidden space-y-6">
+        <!-- EVRAK YÜKLE (OCR) — 3 Adımlı Mobil Akış -->
+        <section id="section-ocr" class="content-section hidden space-y-4">
+
+          <!-- ADIM 1: Fotoğrafı Tara -->
           <div class="panel">
-            <h3 class="panel-title mb-3">Dolum/Duruş Kağıdı Yükle — AI ile Oku</h3>
-            <div id="ocr-dropzone" class="dropzone">
-              <p class="text-3xl mb-2">📤</p>
-              <p class="font-semibold text-navy-800">Fotoğrafı buraya sürükleyip bırakın</p>
-              <p class="text-xs text-slate-400 mt-1">veya seçmek için tıklayın (JPG, PNG, PDF)</p>
-              <input id="ocr-file-input" type="file" accept="image/jpeg,image/png,application/pdf" class="hidden" />
+            <div class="step-heading">
+              <span class="step-badge" id="ocr-step1-badge">1</span>
+              <h3 class="panel-title">Fotoğrafı Tara (AI OCR)</h3>
             </div>
-            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mt-4">
-              <div><label class="form-label">Makine No (opsiyonel)</label><input id="ocr-machine-override" class="form-input" placeholder="AI okuyamazsa" /></div>
-              <div><label class="form-label">Vardiya (opsiyonel)</label>
-                <select id="ocr-shift-override" class="form-input">
-                  <option value="">— AI okusun —</option>
+            <p class="text-xs text-slate-500 mt-1 mb-3">Kameranızla evrağın fotoğrafını çekin ya da galeriden seçin. Sistem barut/kapsül lotu, ortam sıcaklık/nem ve duruş notlarını otomatik okur.</p>
+
+            <div id="ocr-dropzone" class="dropzone">
+              <p class="text-3xl mb-2">📷</p>
+              <p class="font-semibold text-navy-800" id="ocr-dropzone-label">Fotoğraf çekmek veya galeriden seçmek için dokunun</p>
+              <p class="text-xs text-slate-400 mt-1">Mobilde kamera doğrudan açılır · masaüstünde sürükleyip bırakabilirsiniz</p>
+              <!-- accept=image/* + capture=environment: mobil tarayıcıda "Kamera / Galeri" seçim menüsünü açar -->
+              <input id="ocr-file-input" type="file" accept="image/*" capture="environment" class="hidden" />
+            </div>
+            <div class="flex items-center justify-between mt-2">
+              <label class="text-xs text-turquoise-700 underline cursor-pointer" for="ocr-pdf-input">veya bilgisayardan PDF yükle</label>
+              <input id="ocr-pdf-input" type="file" accept="application/pdf" class="hidden" />
+            </div>
+
+            <button id="ocr-scan-btn" class="btn-primary mt-4 w-full sm:w-auto" disabled>🔍 Fotoğrafı Tara</button>
+            <p id="ocr-status" class="text-sm mt-3"></p>
+          </div>
+
+          <!-- ADIM 2: Çıkarılan Verileri Kontrol Et / Düzenle -->
+          <div id="ocr-review-panel" class="panel hidden">
+            <div class="step-heading">
+              <span class="step-badge" id="ocr-step2-badge">2</span>
+              <h3 class="panel-title">Çıkarılan Verileri Kontrol Et / Düzenle</h3>
+            </div>
+            <p id="ocr-warnings" class="text-xs text-amber-600 mt-1 mb-3 hidden"></p>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div><label class="form-label">Makine No *</label><input id="ocr2-machine" class="form-input" required /></div>
+              <div><label class="form-label">Vardiya *</label>
+                <select id="ocr2-shift" class="form-input">
                   <option value="X">Sabah (X)</option>
                   <option value="Y">Akşam (Y)</option>
                 </select>
               </div>
-              <div><label class="form-label">Kalibre (opsiyonel)</label>
-                <select id="ocr-caliber-override" class="form-input">
-                  <option value="">— AI okusun —</option>
+              <div><label class="form-label">Kalibre *</label>
+                <select id="ocr2-caliber" class="form-input">
                   <option value="9x19mm">9x19mm</option>
                   <option value="7.62x39mm">7.62x39mm</option>
                   <option value="7.62x51mm">7.62x51mm</option>
@@ -260,24 +298,46 @@
                   <option value="12_gauge">12 Gauge</option>
                 </select>
               </div>
-              <div><label class="form-label">Miktar (opsiyonel)</label><input id="ocr-quantity-override" type="number" min="0" class="form-input" /></div>
+              <div><label class="form-label">Miktar *</label><input id="ocr2-quantity" type="number" min="0" class="form-input" /></div>
+              <div><label class="form-label">Fire/Iskarta Adedi</label><input id="ocr2-defect" type="number" min="0" value="0" class="form-input" /></div>
+              <div><label class="form-label" title="Aynı evrağın tekrar işlenmesi (rework) durumunda artırın.">Revizyon No</label><input id="ocr2-revision" type="number" min="1" max="99" value="1" class="form-input" /></div>
+              <div><label class="form-label">Barut Lot No</label><input id="ocr2-gunpowder" class="form-input" /></div>
+              <div><label class="form-label">Kapsül Lot No</label><input id="ocr2-primer" class="form-input" /></div>
+              <div><label class="form-label">Ortam Sıcaklığı (°C)</label><input id="ocr2-temp" type="number" step="0.1" class="form-input" /></div>
+              <div><label class="form-label">Ortam Nemi (%)</label><input id="ocr2-humidity" type="number" step="0.1" class="form-input" /></div>
+              <div class="col-span-2 sm:col-span-3"><label class="form-label">Operatör Notları</label><textarea id="ocr2-notes" rows="2" class="form-input"></textarea></div>
             </div>
-            <button id="ocr-upload-btn" class="btn-primary mt-4" disabled>Evrağı Gönder ve Oku</button>
-            <p id="ocr-status" class="text-sm mt-3"></p>
+
+            <div class="mt-4">
+              <p class="form-label mb-1">Belgedeki Tablo Satırları (bilgi amaçlı, salt okunur)</p>
+              <div id="ocr2-table-preview" class="overflow-x-auto text-xs text-slate-600"></div>
+            </div>
           </div>
-          <div id="ocr-result-panel" class="panel hidden">
-            <h3 class="panel-title mb-3">AI Okuma Sonucu</h3>
-            <div id="ocr-result-content" class="text-sm space-y-2"></div>
+
+          <!-- ADIM 3: Excel İndir / Lot Oluştur -->
+          <div id="ocr-finalize-panel" class="panel hidden">
+            <div class="step-heading">
+              <span class="step-badge" id="ocr-step3-badge">3</span>
+              <h3 class="panel-title">Excel İndir / Lot Oluştur</h3>
+            </div>
+            <p class="text-xs text-slate-500 mt-1 mb-3">Yukarıdaki bilgileri onaylayın: hem kalıcı bir üretim lotu oluşturulur hem de orijinal şablonla uyumlu bir Excel dosyası üretilir.</p>
+            <div class="flex flex-col sm:flex-row gap-3">
+              <button id="ocr-finalize-btn" class="btn-primary">✅ Lot Oluştur ve Excel Üret</button>
+              <button id="ocr-download-btn" class="btn-secondary hidden">⬇ Excel İndir</button>
+              <button id="ocr-restart-btn" class="btn-secondary">↺ Yeni Evrak Tara</button>
+            </div>
+            <p id="ocr-finalize-status" class="text-sm mt-3"></p>
           </div>
+
         </section>
 
         <!-- EXCEL İŞLEMLERİ -->
         <section id="section-excel" class="content-section hidden space-y-6">
           <div class="panel">
             <h3 class="panel-title mb-3">Toplu Excel İçe Aktarma</h3>
-            <p class="text-xs text-slate-500 mb-3">Zorunlu sütunlar: <code>caliber, machine_no, shift, quantity, production_date</code>. Opsiyonel: <code>lot_number, status, defect_quantity</code>.</p>
+            <p class="text-xs text-slate-500 mb-3">Zorunlu sütunlar: <code>caliber, machine_no, shift, quantity, production_date</code>. Opsiyonel: <code>lot_number, status, defect_quantity, revision_number</code>.</p>
             <input id="excel-import-input" type="file" accept=".xlsx" class="form-input" />
-            <button id="excel-import-btn" class="btn-primary mt-3">Yükle ve İçe Aktar</button>
+            <button id="excel-import-btn" class="btn-primary mt-3 w-full sm:w-auto">Yükle ve İçe Aktar</button>
             <div id="excel-import-result" class="text-sm mt-4"></div>
           </div>
           <div class="panel">
@@ -297,10 +357,12 @@
                 <option value="monthly">Aylık</option>
               </select>
             </div>
-            <canvas id="machine-chart" height="90"></canvas>
+            <div class="overflow-x-auto">
+              <canvas id="machine-chart" height="90" class="min-w-[480px]"></canvas>
+            </div>
           </div>
           <div class="panel overflow-x-auto">
-            <table class="w-full text-sm">
+            <table class="w-full text-sm min-w-[560px]">
               <thead><tr class="text-left text-slate-400 text-xs uppercase">
                 <th class="py-1">Makine</th><th>Dönem</th><th>Lot</th><th>Üretim</th><th>Fire</th><th>Oran</th>
               </tr></thead>
@@ -317,7 +379,7 @@
               <button class="btn-secondary" onclick="loadQualityQueue()">↻ Yenile</button>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-sm">
+              <table class="w-full text-sm min-w-[720px]">
                 <thead><tr class="text-left text-slate-400 text-xs uppercase">
                   <th class="py-1">Lot No</th><th>Makine</th><th>Kalibre</th><th>Miktar</th><th>Fire Adedi</th><th>Not</th><th>İşlem</th>
                 </tr></thead>

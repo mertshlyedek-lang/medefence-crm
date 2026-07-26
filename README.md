@@ -27,14 +27,14 @@ Medefence-crm/
 │   │   ├── auth.py             # Token, TokenPayload
 │   │   ├── user.py             # UserBase, UserCreate, UserRead
 │   │   ├── lot.py              # LotGenerateRequest, LotRead, LotStatusUpdateRequest, LotTraceabilityRead
-│   │   ├── ocr.py              # DocumentExtractionResult, OCRProcessResult
+│   │   ├── ocr.py              # DocumentExtractionResult, OCRFinalizeRequest, OCRProcessResult
 │   │   └── excel.py            # ExcelImportResult, ExcelImportError
 │   ├── api/
 │   │   ├── deps.py             # get_current_user, RoleChecker (rol yetkilendirme)
 │   │   └── v1/
 │   │       ├── api.py          # v1 router aggregator
 │   │       ├── lots.py         # Lot generate/list/traceability/status endpoint'leri
-│   │       ├── ocr.py          # AI destekli evrak okuma (OCR) endpoint'i
+│   │       ├── ocr.py          # AI destekli evrak okuma (OCR) endpoint'leri (extract/finalize/process-document)
 │   │       ├── excel.py        # Excel toplu import/export endpoint'leri
 │   │       ├── dashboard.py    # Yönetici dashboard'u (özet/makine analitiği/rapor)
 │   │       └── endpoints/      # auth (login), health
@@ -109,6 +109,7 @@ Mermi üretim lotları.
 | ambient_humidity_percent | Float (nullable) | Ortam bağıl nemi (%) |
 | operator_notes | Text (nullable) | Operatör duruş/gözlem notları + durum değişikliği notları |
 | defect_quantity | Integer (default 0) | Fire/ıskarta (hatalı) adedi — dashboard hata oranı analizlerinin temeli |
+| revision_number | Integer (default 1) | Revizyon No / Revizyon Sayısı (rework); 1'den büyükse lot numarasının sonuna `-R{no}` eklenir |
 | operator_id | UUID (FK → users.id, `ON DELETE SET NULL`) | Lotu üreten operatör |
 | created_at / updated_at | DateTime | Üretim zamanı |
 
@@ -217,7 +218,10 @@ migrasyonları ayrıca çalıştırılmamış bir ortamda da uygulama
    lot numarası üretilir (örn. `12Y1260723` → Makine 12, Akşam (Y), 1. lot,
    2026-07-23) ve onay beklemeden `uretimde` durumunda `production_lots`
    tablosuna, operatör (`operator_id`), makine (`machine_no`) ve zaman
-   (`created_at`) bilgisiyle birlikte kaydedilir. Kalibre, lot numarasına
+   (`created_at`) bilgisiyle birlikte kaydedilir. İstekte `revision_number`
+   (varsayılan `1`) 1'den büyük gönderilirse (aynı fiziksel evrağın/lotun
+   tekrar işlenmesi — rework), lot numarasının sonuna `-R{no:02d}` eklenir
+   (örn. `12Y1260723-R02`) ve `revision_number` alanı kayda işlenir. Kalibre, lot numarasına
    dahil edilmez; ayrı bir alan olarak saklanır.
 
 > Not: Yıl bilgisi tek haneye (son rakam) indirgendiği için 10 yıllık bir
@@ -253,33 +257,49 @@ PLANLANDI → URETIMDE → KALITE_KONTROLDE → ONAYLANDI → SEVK_EDILDI
 
 ## AI Destekli Evrak Okuma (OCR) — Fotoğraftan Excel'e
 
-`POST /api/v1/ocr/process-document`, operatörlerin gün sonunda elle
-doldurduğu "dolum/duruş kağıdı" formunun fotoğrafını (JPG/PNG) veya PDF'ini
-alır; GPT-4o Vision ya da Google Gemini ile okuyup **tek istekte** hem bir
-`production_lots` kaydı hem de orijinal şablona benzer bir `.xlsx` dosyası
-üretir:
+Mobil/tablet kullanımı (fabrika sahası) için üç adımlı bir akış sunulur;
+her adımın kendi API endpoint'i vardır:
 
-1. `app/services/ocr_service.py`, `.env` içindeki `OCR_PROVIDER` ayarına
-   (`openai` veya `gemini`) göre ilgili sağlayıcıyı seçer ve görseli
-   base64/inline olarak modele gönderir.
-2. Türkçe bir prompt ile modelden **sadece JSON** yanıt istenir: makine no,
-   vardiya, tarih, kalibre, miktar, barut/kapsül lot no'ları, ortam
-   sıcaklık/nem değerleri, operatör duruş notları ve tüm tablo satırları.
-3. Yanıt, savunmacı (defensive) biçimde ayrıştırılır: sorunlu/okunaksız bir
-   alan tüm isteği başarısız kılmaz, `None` bırakılıp `confidence_warnings`
-   listesine not düşülür; vardiya ve kalibre serbest metinleri (`"Akşam"`,
-   `"9mm"` gibi) sistemdeki enum değerlerine eşlenir.
-4. Kritik alanlar (`machine_no`, `shift`, `caliber`) AI tarafından
-   okunamazsa, istek `machine_no_override` / `shift_override` /
-   `caliber_override` / `quantity_override` form alanlarıyla
-   tamamlanabilir; hâlâ eksikse `422` döner.
-5. Başarılı olursa: `lot_service.create_production_lot(..., source=OCR)` ile
-   lot oluşturulur, `excel_service.build_extraction_excel(...)` ile evrak
-   `.xlsx`'e çevrilir (base64 olarak yanıt gövdesinde döner) ve işlem
-   `excel_logs` tablosuna kaydedilir.
+1. **`POST /api/v1/ocr/extract`** (Adım 1 — Fotoğrafı Tara): Operatörün
+   kameradan çektiği/galeriden seçtiği "dolum/duruş kağıdı" fotoğrafını
+   (JPG/PNG) veya PDF'ini alır; GPT-4o Vision ya da Google Gemini ile okuyup
+   yapılandırılmış veriyi (`DocumentExtractionResult`) döner. **Bu adımda
+   henüz hiçbir veritabanı kaydı oluşturulmaz** — kullanıcı sonucu önce
+   gözden geçirir.
+   - `app/services/ocr_service.py`, `.env` içindeki `OCR_PROVIDER` ayarına
+     (`openai` veya `gemini`) göre ilgili sağlayıcıyı seçer ve görseli
+     base64/inline olarak modele gönderir.
+   - Türkçe bir prompt ile modelden **sadece JSON** yanıt istenir: makine
+     no, vardiya, tarih, kalibre, miktar, fire/ıskarta adedi, **revizyon
+     no**, barut/kapsül lot no'ları, ortam sıcaklık/nem değerleri, operatör
+     duruş notları ve tüm tablo satırları.
+   - Yanıt, savunmacı (defensive) biçimde ayrıştırılır: sorunlu/okunaksız
+     bir alan tüm isteği başarısız kılmaz, `None` bırakılıp
+     `confidence_warnings` listesine not düşülür; vardiya ve kalibre serbest
+     metinleri (`"Akşam"`, `"9mm"` gibi) sistemdeki enum değerlerine
+     eşlenir; revizyon no hem sayısal hem "Rev-02" gibi metinsel biçimlerde
+     okunabilir.
+2. **(İstemci tarafı — Adım 2, Kontrol Et/Düzenle)**: Web arayüzü, Adım
+   1'in sonucunu tamamen düzenlenebilir bir form olarak gösterir (makine
+   no, vardiya, kalibre, miktar, fire adedi, **Revizyon No**, barut/kapsül
+   lot no, sıcaklık/nem, operatör notu + salt okunur tablo satırları
+   önizlemesi). Böylece AI'ın yanlış/eksik okuduğu her alan lot
+   oluşturulmadan önce düzeltilebilir.
+3. **`POST /api/v1/ocr/finalize`** (Adım 3 — Lot Oluştur / Excel İndir):
+   Adım 2'de onaylanan/düzenlenen veriyi (`OCRFinalizeRequest`; `machine_no`,
+   `shift`, `caliber`, `quantity` artık zorunludur) alır,
+   `lot_service.create_production_lot(..., source=OCR)` ile bir
+   `production_lots` kaydı oluşturur, `excel_service.build_extraction_excel(...)`
+   ile orijinal şablona benzer bir `.xlsx` üretir (base64 olarak yanıt
+   gövdesinde döner) ve işlemi `excel_logs` tablosuna kaydeder.
 
+> Geriye dönük uyumluluk için **`POST /api/v1/ocr/process-document`**
+> (tara + doğrudan lot/Excel oluştur, tek adımda; `*_override` form
+> alanlarıyla — `revision_number_override` dahil — eksik alanlar
+> tamamlanabilir) da korunur; iç mantığı `/finalize` ile paylaşılır.
+>
 > API anahtarı tanımlı değilse (`OPENAI_API_KEY` / `GEMINI_API_KEY`)
-> endpoint anlaşılır bir `503` döner; kod çökmez.
+> tüm OCR endpoint'leri anlaşılır bir `503` döner; kod çökmez.
 
 ## Excel Import & Export Servisi
 
@@ -293,7 +313,8 @@ alır; GPT-4o Vision ya da Google Gemini ile okuyup **tek istekte** hem bir
   `production_lots` tablosuna aktarır (yalnızca Admin/Merkez/Fabrika).
   Zorunlu sütunlar: `caliber`, `machine_no`, `shift`, `quantity`,
   `production_date`. Opsiyonel: `lot_number` (boşsa `lot_service` ile
-  otomatik üretilir), `status` (boşsa `uretimde`).
+  otomatik üretilir), `status` (boşsa `uretimde`), `defect_quantity`
+  (boşsa `0`), `revision_number` (boşsa `1`).
   - Her satır bağımsız bir **SAVEPOINT** (`db.begin_nested()`) içinde
     işlenir: hatalı bir satır yalnızca kendisini etkiler, önceki başarılı
     satırları geri almaz (**kısmi başarı / partial success** desteklenir).
@@ -335,20 +356,50 @@ endpoint'leri yalnızca **Admin** ve **Merkez** rolüne açıktır
 ## Web Arayüzü (Yönetici Admin Paneli)
 
 `app/static/dashboard/` altında, build adımı gerektirmeyen (Tailwind CDN +
-vanilla JS), lacivert-turkuaz temalı responsive bir admin paneli bulunur.
+vanilla JS), lacivert-turkuaz temalı **mobil/tablet öncelikli (mobile-first)
+responsive** bir admin paneli bulunur — fabrika sahasında operatörler
+tarafından tablet/telefon üzerinden kullanılmak üzere tasarlanmıştır.
 Uygulama ayağa kalktığında **`http://localhost:8000/dashboard/`** adresinden
 erişilebilir (kök `/` bu adrese yönlendirir).
 
 - **Giriş ekranı**: kullanıcı adı/şifre ile `/api/v1/auth/login`'e bağlanır,
   JWT `localStorage`'da saklanır ve tüm API isteklerine otomatik eklenir.
+- **Mobil navigasyon**: Küçük ekranlarda sol menü varsayılan olarak
+  ekran dışındadır (off-canvas); üst çubuktaki ☰ butonuyla açılıp
+  karartılmış arka plana veya ✕ butonuna dokunularak kapatılır. `lg`
+  (≥1024px) ve üzeri ekranlarda menü her zaman sabit görünür (masaüstü
+  davranışı değişmez).
 - **Sol menü**: Genel Bakış, Lot Üretim, Evrak Yükle (OCR), Excel İşlemleri,
   Makine Analitiği, Kalite Kontrol.
 - **Üst kısım**: canlı KPI kartları (Toplam Üretim, Ortalama Fire Oranı %,
-  Ortalama Nem/Sıcaklık, Aktif Makineler) + tarih/makine filtreleri.
+  Ortalama Nem/Sıcaklık, Aktif Makineler) + tarih/makine filtreleri; küçük
+  ekranlarda kartlar 2 sütuna, filtreler alt alta/sarmalı (wrap) düzene
+  geçer.
+- **Lot Üretim formu**: kalibre/makine/vardiya/miktarın yanı sıra
+  **Revizyon No** alanı içerir (varsayılan 1; aynı fiziksel lotun tekrar
+  işlenmesi — rework — durumunda artırılır). 1'den büyük bir revizyon
+  girilirse, üretilen lot numarasının sonuna otomatik olarak
+  `-R{no}` eklenir (örn. `1Y260723-R02`) ve lot listesinde ayrı bir "Rev"
+  sütununda gösterilir.
+- **Evrak Yükle (OCR) — 3 adımlı mobil akış**:
+  1. *Fotoğrafı Tara*: Dosya seçim alanı `accept="image/*" capture="environment"`
+     özniteliğiyle işaretlidir; mobil tarayıcıda dokunulduğunda kullanıcıya
+     "Kamera ile çek" veya "Galeriden seç" seçeneği sunulur (masaüstünde
+     sürükle-bırak da desteklenir). PDF yüklemek isteyenler için ayrı bir
+     "veya bilgisayardan PDF yükle" bağlantısı bulunur.
+  2. *Çıkarılan Verileri Kontrol Et/Düzenle*: AI'dan dönen tüm alanlar
+     (Revizyon No dahil) düzenlenebilir bir form olarak gösterilir; emin
+     olunamayan alanlar için uyarı metni ve belgedeki tablo satırlarının
+     salt okunur önizlemesi sunulur.
+  3. *Excel İndir / Lot Oluştur*: Onaylanan veriden tek tıkla hem kalıcı bir
+     üretim lotu oluşturulur hem de indirilebilir bir Excel dosyası üretilir;
+     adım rozetleri (①②③) tamamlandıkça yeşile döner, akış kesintiye
+     uğramadan "Yeni Evrak Tara" ile baştan başlatılabilir.
 - **Orta kısım**: makine performans tablosu + Chart.js ile makine bazlı
-  üretim karşılaştırma grafiği, dolum/duruş kağıdı için sürükle-bırak (drag
-  & drop) evrak yükleme alanı, lot üretim/listeleme formu, toplu Excel
-  içe/dışa aktarma ve kalite kontrol onay/red kuyruğu.
+  üretim karşılaştırma grafiği, lot üretim/listeleme formu, toplu Excel
+  içe/dışa aktarma ve kalite kontrol onay/red kuyruğu. Tüm tablolar geniş
+  içerikte yatay kaydırma (`overflow-x-auto`) ile mobilde de okunabilir
+  kalır.
 - Dashboard KPI'ları ve makine analitiği yalnızca Admin/Merkez rolüne
   açıktır; diğer roller giriş yapabilir ancak bu veriler için "yetkiniz
   yok" durumunu görür (backend zaten 403 döner, arayüz bunu zarifçe ele
@@ -425,9 +476,11 @@ Test dosyaları:
 - `tests/test_auth.py` — JWT giriş akışı.
 - `tests/test_lots.py` — otomatik lot üretimi, filtreleme, izlenebilirlik.
 - `tests/test_lot_status.py` — durum state machine'i, rol bazlı kalite kararı kısıtı.
-- `tests/test_ocr.py` — AI evrak okuma, alan normalizasyonu, override akışı, hata senaryoları.
+- `tests/test_ocr.py` — AI evrak okuma, alan normalizasyonu, 3 adımlı `/extract` + `/finalize` akışı, override akışı, hata senaryoları.
 - `tests/test_excel.py` — toplu import (kısmi başarı dahil) ve filtreli export.
 - `tests/test_dashboard.py` — KPI hesaplamaları (üretim/fire/ortam/duruş notları), makine analitiği gruplama, konsolide rapor (xlsx/pdf) üretimi, rol bazlı erişim (yalnızca Admin/Merkez).
+- `tests/test_revision_number.py` — Revizyon No / Revizyon Sayısı alanının lot numarasına yansıması, veritabanına kaydı ve izlenebilirlik/liste yanıtlarında görünmesi.
+- `tests/test_enum_types.py`, `tests/test_config.py`, `tests/test_startup_seed.py` — PostgreSQL enum uyumluluğu, `DATABASE_URL`/SQLite fallback çözümlemesi ve otomatik admin oluşturma regresyon testleri.
 
 ## Yeni Migration Oluşturma
 
