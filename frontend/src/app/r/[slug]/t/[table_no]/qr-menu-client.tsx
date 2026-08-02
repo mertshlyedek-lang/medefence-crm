@@ -4,6 +4,7 @@ import * as React from "react";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
 import {
+  BellRing,
   ChefHat,
   Coffee,
   Loader2,
@@ -14,6 +15,7 @@ import {
   ShoppingCart,
   Trash2,
   UtensilsCrossed,
+  X,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +39,16 @@ import {
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { getMenuForRestaurant, type MenuProduct } from "@/lib/menu-data";
-import { createOpenTabOrder, type OrderLineItem } from "@/lib/orders";
+import {
+  createOpenTabOrder,
+  subscribeToOrderUpdates,
+  type OrderLineItem,
+} from "@/lib/orders";
+import {
+  playOrderReadyChime,
+  unlockAudioOnFirstInteraction,
+} from "@/lib/sound";
+import { supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -91,6 +102,40 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
   const [cart, setCart] = React.useState<Record<string, number>>({});
   const [isCartOpen, setIsCartOpen] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const [isOrderReady, setIsOrderReady] = React.useState(false);
+  const notifiedOrderIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Masadaki herhangi bir sipariş mutfak tarafından "Hazır" (READY) olarak
+  // işaretlendiğinde, müşteri ekranında anında bildirim + ses çal.
+  React.useEffect(() => {
+    const removeUnlockListeners = unlockAudioOnFirstInteraction();
+
+    const channel = subscribeToOrderUpdates(
+      (order) => {
+        if (
+          order.table_no !== tableNo ||
+          order.order_status !== "READY" ||
+          notifiedOrderIdsRef.current.has(order.id)
+        ) {
+          return;
+        }
+
+        notifiedOrderIdsRef.current.add(order.id);
+        setIsOrderReady(true);
+        playOrderReadyChime();
+        toast.success("Siparişiniz Hazır! 🔔", {
+          description: `Masa ${tableNo} için siparişiniz hazırlandı, afiyet olsun!`,
+          duration: 8000,
+        });
+      },
+      { restaurantSlug: slug }
+    );
+
+    return () => {
+      removeUnlockListeners();
+      supabase.removeChannel(channel);
+    };
+  }, [slug, tableNo]);
 
   const productsById = React.useMemo(() => {
     const map = new Map<string, MenuProduct>();
@@ -204,6 +249,32 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
       </header>
 
       <main className="mx-auto w-full max-w-2xl flex-1 px-4 py-4">
+        {isOrderReady && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+            <div className="flex items-center gap-3">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
+                <BellRing className="size-5" />
+              </span>
+              <div>
+                <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                  Siparişiniz Hazır!
+                </p>
+                <p className="text-xs text-emerald-700/80 dark:text-emerald-400/80">
+                  Personelimiz siparişinizi masanıza getiriyor.
+                </p>
+              </div>
+            </div>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label="Bildirimi kapat"
+              onClick={() => setIsOrderReady(false)}
+            >
+              <X />
+            </Button>
+          </div>
+        )}
+
         <Tabs
           value={selectedCategory}
           onValueChange={(value) => setSelectedCategory(String(value))}
