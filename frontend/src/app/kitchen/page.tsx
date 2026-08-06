@@ -32,7 +32,7 @@ import {
   type OrderStatus,
 } from "@/lib/orders";
 import { playNewOrderChime, unlockAudioOnFirstInteraction } from "@/lib/sound";
-import { supabase } from "@/lib/supabase";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 const currencyFormatter = new Intl.NumberFormat("tr-TR", {
@@ -189,6 +189,20 @@ export default function KitchenPage() {
       if (isMounted) setIsLoading(false);
     });
 
+    const removeUnlockListeners = unlockAudioOnFirstInteraction();
+
+    // Supabase yapılandırılmamışken (örn. yerel geliştirmede `.env.local`
+    // eksikse) realtime kanallarına bağlanmaya çalışmak, konsolu sürekli
+    // başarısız WebSocket bağlantı hatalarıyla doldurur. Bu durumda
+    // abonelikleri hiç başlatmıyoruz; "Yenile" butonuyla manuel yükleme
+    // yine çalışır.
+    if (!isSupabaseConfigured) {
+      return () => {
+        isMounted = false;
+        removeUnlockListeners();
+      };
+    }
+
     const insertChannel = subscribeToNewOrders((order) => {
       setOrders((prev) => [order, ...prev]);
       playNewOrderChime();
@@ -202,8 +216,6 @@ export default function KitchenPage() {
         prev.map((order) => (order.id === updatedOrder.id ? updatedOrder : order))
       );
     });
-
-    const removeUnlockListeners = unlockAudioOnFirstInteraction();
 
     return () => {
       isMounted = false;

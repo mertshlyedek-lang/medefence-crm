@@ -124,8 +124,13 @@ function slugToTitleCase(slug: string): string {
 }
 
 export function getMenuForRestaurant(slug: string): RestaurantMenu {
+  const titleCasedSlug = slugToTitleCase(slug);
+  // Slug zaten "restoran" ile bitiyorsa (örn. "test-restoran") ada tekrar
+  // "Restoran" eklemeyip "Test Restoran Restoran" gibi çift kelimeyi önle.
+  const alreadyEndsInRestoran = /restoran$/i.test(titleCasedSlug);
   const restaurantName =
-    RESTAURANT_NAME_OVERRIDES[slug] ?? `${slugToTitleCase(slug)} Restoran`;
+    RESTAURANT_NAME_OVERRIDES[slug] ??
+    (alreadyEndsInRestoran ? titleCasedSlug : `${titleCasedSlug} Restoran`);
 
   return {
     slug,
