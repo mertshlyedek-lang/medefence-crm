@@ -1,0 +1,7 @@
+{
+  "install": "npm install --prefix frontend && (pip install -r requirements.txt -r requirements-dev.txt || true)",
+  "start": "npm --prefix frontend run dev",
+  "ports": [
+    { "name": "frontend (Next.js)", "port": 3000 }
+  ]
+}
