@@ -48,7 +48,7 @@ import {
   playOrderReadyChime,
   unlockAudioOnFirstInteraction,
 } from "@/lib/sound";
-import { supabase } from "@/lib/supabase";
+import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
 const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -109,6 +109,14 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
   // işaretlendiğinde, müşteri ekranında anında bildirim + ses çal.
   React.useEffect(() => {
     const removeUnlockListeners = unlockAudioOnFirstInteraction();
+
+    // Supabase yapılandırılmamışken (örn. yerel geliştirmede `.env.local`
+    // eksikse) realtime kanalına bağlanmaya çalışmak, konsolu sürekli
+    // başarısız WebSocket bağlantı hatalarıyla doldurur. Bu durumda
+    // aboneliği hiç başlatmıyoruz; sipariş oluşturma akışı bundan etkilenmez.
+    if (!isSupabaseConfigured) {
+      return removeUnlockListeners;
+    }
 
     const channel = subscribeToOrderUpdates(
       (order) => {
