@@ -69,3 +69,67 @@ create policy "Anyone can update orders"
   to anon
   using (true)
   with check (true);
+
+-- ============================================================================
+-- AŞAMA 1: Dinamik menü (categories + menu_items)
+-- ============================================================================
+-- NOT: Yukarıdaki "orders" tablosuna, politikalarına ve Realtime
+-- (`supabase_realtime` publication) ayarlarına HİÇ DOKUNULMAMIŞTIR. Bu bölüm
+-- mevcut şemanın SONUNA eklenmiştir (mevcut yapı korunarak "merge" edilmiştir).
+--
+-- Admin panelinden (`/admin`) yönetilen restoran menüsü artık sabit
+-- `src/lib/menu-data.ts` yerine bu iki tablodan okunur (bkz. `src/lib/menu.ts`):
+--   - categories: menü kategorileri (örn. "Burgerler", "Pizzalar")
+--   - menu_items: her kategoriye bağlı ürünler (isim, açıklama, fiyat, görsel,
+--     stok/görünürlük durumu)
+
+create table if not exists public.categories (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  -- "order" bir SQL anahtar kelimesi olduğundan çift tırnakla tanımlanmıştır;
+  -- kategori listesindeki gösterim sırasını belirler (küçük değer önce gelir).
+  "order" integer not null default 0,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists categories_order_idx
+  on public.categories ("order");
+
+create table if not exists public.menu_items (
+  id uuid primary key default gen_random_uuid(),
+  category_id uuid not null references public.categories (id) on delete cascade,
+  name text not null,
+  description text not null default '',
+  price numeric(10, 2) not null default 0,
+  image_url text,
+  is_available boolean not null default true,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists menu_items_category_id_idx
+  on public.menu_items (category_id);
+
+alter table public.categories enable row level security;
+alter table public.menu_items enable row level security;
+
+-- NOT: Bu proje henüz kimlik doğrulama (auth) katmanı içermiyor (yukarıdaki
+-- "orders" politikaları için de aynı not geçerlidir); bu nedenle hem müşteri
+-- QR menü sayfası (okuma) hem de `/admin` paneli (okuma + yazma) aynı public
+-- "anon" anahtarını kullanıyor. Gerçek üretimde `/admin` bir personel
+-- girişinin arkasına alınmalı ve yazma politikaları `authenticated` rolüne
+-- daraltılmalıdır.
+create policy "Anyone can manage categories"
+  on public.categories
+  for all
+  to anon
+  using (true)
+  with check (true);
+
+create policy "Anyone can manage menu items"
+  on public.menu_items
+  for all
+  to anon
+  using (true)
+  with check (true);

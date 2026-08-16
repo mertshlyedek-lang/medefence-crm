@@ -4,6 +4,7 @@ import * as React from "react";
 import confetti from "canvas-confetti";
 import { toast } from "sonner";
 import {
+  AlertTriangle,
   BellRing,
   ChefHat,
   Coffee,
@@ -38,7 +39,12 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { getMenuForRestaurant, type MenuProduct } from "@/lib/menu-data";
+import { getRestaurantDisplayName } from "@/lib/menu-data";
+import {
+  fetchCategoriesWithItems,
+  type CategoryWithItems,
+  type MenuItem,
+} from "@/lib/menu";
 import {
   createOpenTabOrder,
   subscribeToOrderUpdates,
@@ -51,12 +57,30 @@ import {
 import { isSupabaseConfigured, supabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
-const CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
-  burger: Sandwich,
-  pizza: Pizza,
-  atistirmalik: UtensilsCrossed,
-  icecek: Coffee,
-};
+/**
+ * Kategori adına göre (id'ye göre değil, çünkü kategoriler artık admin
+ * panelinden serbestçe eklenebiliyor) yaklaşık bir ikon seçer. Eşleşme
+ * bulunamazsa genel bir tabak ikonuna düşer.
+ */
+function getCategoryIcon(categoryName: string) {
+  const normalized = categoryName.toLocaleLowerCase("tr-TR");
+  if (normalized.includes("burger") || normalized.includes("sandviç")) {
+    return Sandwich;
+  }
+  if (normalized.includes("pizza")) {
+    return Pizza;
+  }
+  if (
+    normalized.includes("içecek") ||
+    normalized.includes("icecek") ||
+    normalized.includes("kahve") ||
+    normalized.includes("çay") ||
+    normalized.includes("içki")
+  ) {
+    return Coffee;
+  }
+  return UtensilsCrossed;
+}
 
 const currencyFormatter = new Intl.NumberFormat("tr-TR", {
   style: "currency",
@@ -95,15 +119,52 @@ type QrMenuClientProps = {
 };
 
 export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
-  const menu = React.useMemo(() => getMenuForRestaurant(slug), [slug]);
-  const [selectedCategory, setSelectedCategory] = React.useState(
-    menu.categories[0]?.id ?? ""
-  );
+  const restaurantName = React.useMemo(() => getRestaurantDisplayName(slug), [slug]);
+
+  const [categories, setCategories] = React.useState<CategoryWithItems[]>([]);
+  const [isMenuLoading, setIsMenuLoading] = React.useState(true);
+  const [menuError, setMenuError] = React.useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = React.useState("");
   const [cart, setCart] = React.useState<Record<string, number>>({});
   const [isCartOpen, setIsCartOpen] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [isOrderReady, setIsOrderReady] = React.useState(false);
   const notifiedOrderIdsRef = React.useRef<Set<string>>(new Set());
+
+  // Menü, sabit `menu-data.ts` yerine artık Supabase'deki `categories` ve
+  // `menu_items` tablolarından (Admin panelinden yönetiliyor) çekiliyor.
+  // Müşteri tarafında sadece stokta olan (`is_available = true`) ürünler
+  // gösterilir.
+  React.useEffect(() => {
+    let isMounted = true;
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsMenuLoading(true);
+    setMenuError(null);
+
+    fetchCategoriesWithItems({ onlyAvailable: true })
+      .then((data) => {
+        if (!isMounted) return;
+        setCategories(data);
+        setSelectedCategory((prev) => prev || data[0]?.id || "");
+      })
+      .catch((error) => {
+        console.error("Menü yüklenemedi:", error);
+        if (!isMounted) return;
+        setMenuError(
+          error instanceof Error
+            ? error.message
+            : "Menü yüklenemedi. Lütfen daha sonra tekrar deneyin."
+        );
+      })
+      .finally(() => {
+        if (isMounted) setIsMenuLoading(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [slug]);
 
   // Masadaki herhangi bir sipariş mutfak tarafından "Hazır" (READY) olarak
   // işaretlendiğinde, müşteri ekranında anında bildirim + ses çal.
@@ -146,12 +207,14 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
   }, [slug, tableNo]);
 
   const productsById = React.useMemo(() => {
-    const map = new Map<string, MenuProduct>();
-    for (const product of menu.products) {
-      map.set(product.id, product);
+    const map = new Map<string, MenuItem>();
+    for (const category of categories) {
+      for (const product of category.items) {
+        map.set(product.id, product);
+      }
     }
     return map;
-  }, [menu.products]);
+  }, [categories]);
 
   const cartLines = React.useMemo(() => {
     return Object.entries(cart)
@@ -160,7 +223,7 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
         quantity,
       }))
       .filter(
-        (line): line is { product: MenuProduct; quantity: number } =>
+        (line): line is { product: MenuItem; quantity: number } =>
           !!line.product && line.quantity > 0
       );
   }, [cart, productsById]);
@@ -171,9 +234,8 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
     0
   );
 
-  const visibleProducts = menu.products.filter(
-    (product) => product.categoryId === selectedCategory
-  );
+  const visibleProducts =
+    categories.find((category) => category.id === selectedCategory)?.items ?? [];
 
   function updateQuantity(productId: string, delta: number) {
     setCart((prev) => {
@@ -245,7 +307,7 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
             </span>
             <div className="min-w-0">
               <h1 className="truncate text-base font-semibold leading-tight">
-                {menu.restaurantName}
+                {restaurantName}
               </h1>
               <p className="text-xs text-muted-foreground">Dijital QR Menü</p>
             </div>
@@ -283,77 +345,105 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
           </div>
         )}
 
-        <Tabs
-          value={selectedCategory}
-          onValueChange={(value) => setSelectedCategory(String(value))}
-        >
-          <div className="-mx-4 mb-4 overflow-x-auto px-4">
-            <TabsList className="h-auto w-fit min-w-full justify-start gap-1 bg-transparent p-0">
-              {menu.categories.map((category) => {
-                const Icon = CATEGORY_ICONS[category.id] ?? UtensilsCrossed;
-                return (
-                  <TabsTrigger
-                    key={category.id}
-                    value={category.id}
-                    className="h-9 shrink-0 gap-1.5 rounded-full border border-border bg-background px-3.5 data-active:border-primary data-active:bg-primary data-active:text-primary-foreground"
-                  >
-                    <Icon className="size-4" />
-                    {category.name}
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
+        {isMenuLoading ? (
+          <div className="flex flex-col items-center gap-3 py-16 text-center text-muted-foreground">
+            <Loader2 className="size-6 animate-spin" />
+            <p className="text-sm">Menü yükleniyor...</p>
           </div>
-        </Tabs>
+        ) : menuError ? (
+          <div className="flex flex-col items-center gap-2 rounded-xl border border-destructive/30 bg-destructive/5 py-12 text-center">
+            <AlertTriangle className="size-6 text-destructive" />
+            <p className="text-sm font-medium text-destructive">Menü yüklenemedi</p>
+            <p className="max-w-xs text-xs text-muted-foreground">{menuError}</p>
+          </div>
+        ) : categories.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-16 text-center text-muted-foreground">
+            <UtensilsCrossed className="size-8" />
+            <p className="text-sm">Bu restoranın menüsü henüz eklenmedi.</p>
+          </div>
+        ) : (
+          <>
+            <Tabs
+              value={selectedCategory}
+              onValueChange={(value) => setSelectedCategory(String(value))}
+            >
+              <div className="-mx-4 mb-4 overflow-x-auto px-4">
+                <TabsList className="h-auto w-fit min-w-full justify-start gap-1 bg-transparent p-0">
+                  {categories.map((category) => {
+                    const Icon = getCategoryIcon(category.name);
+                    return (
+                      <TabsTrigger
+                        key={category.id}
+                        value={category.id}
+                        className="h-9 shrink-0 gap-1.5 rounded-full border border-border bg-background px-3.5 data-active:border-primary data-active:bg-primary data-active:text-primary-foreground"
+                      >
+                        <Icon className="size-4" />
+                        {category.name}
+                      </TabsTrigger>
+                    );
+                  })}
+                </TabsList>
+              </div>
+            </Tabs>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {visibleProducts.map((product) => {
-            const quantity = getQuantity(product.id);
-            return (
-              <Card key={product.id} className="justify-between">
-                <CardHeader>
-                  <CardTitle>{product.name}</CardTitle>
-                  <CardDescription>{product.description}</CardDescription>
-                </CardHeader>
-                <CardContent className="flex items-center justify-between gap-3">
-                  <span className="text-base font-semibold">
-                    {formatPrice(product.price)}
-                  </span>
-                  {quantity === 0 ? (
-                    <Button
-                      size="sm"
-                      onClick={() => updateQuantity(product.id, 1)}
-                    >
-                      <Plus />
-                      Sepete Ekle
-                    </Button>
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="icon-sm"
-                        variant="outline"
-                        aria-label={`${product.name} adedini azalt`}
-                        onClick={() => updateQuantity(product.id, -1)}
-                      >
-                        <Minus />
-                      </Button>
-                      <span className="w-5 text-center text-sm font-semibold tabular-nums">
-                        {quantity}
-                      </span>
-                      <Button
-                        size="icon-sm"
-                        aria-label={`${product.name} adedini artır`}
-                        onClick={() => updateQuantity(product.id, 1)}
-                      >
-                        <Plus />
-                      </Button>
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+            {visibleProducts.length === 0 ? (
+              <p className="py-10 text-center text-sm text-muted-foreground">
+                Bu kategoride henüz ürün yok.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {visibleProducts.map((product) => {
+                  const quantity = getQuantity(product.id);
+                  return (
+                    <Card key={product.id} className="justify-between">
+                      <CardHeader>
+                        <CardTitle>{product.name}</CardTitle>
+                        {product.description && (
+                          <CardDescription>{product.description}</CardDescription>
+                        )}
+                      </CardHeader>
+                      <CardContent className="flex items-center justify-between gap-3">
+                        <span className="text-base font-semibold">
+                          {formatPrice(product.price)}
+                        </span>
+                        {quantity === 0 ? (
+                          <Button
+                            size="sm"
+                            onClick={() => updateQuantity(product.id, 1)}
+                          >
+                            <Plus />
+                            Sepete Ekle
+                          </Button>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              size="icon-sm"
+                              variant="outline"
+                              aria-label={`${product.name} adedini azalt`}
+                              onClick={() => updateQuantity(product.id, -1)}
+                            >
+                              <Minus />
+                            </Button>
+                            <span className="w-5 text-center text-sm font-semibold tabular-nums">
+                              {quantity}
+                            </span>
+                            <Button
+                              size="icon-sm"
+                              aria-label={`${product.name} adedini artır`}
+                              onClick={() => updateQuantity(product.id, 1)}
+                            >
+                              <Plus />
+                            </Button>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
 
         {/* Sabit alt sepet çubuğunun içerik üzerine binmemesi için boşluk */}
         <div className="h-24" />
@@ -385,7 +475,7 @@ export function QrMenuClient({ slug, tableNo }: QrMenuClientProps) {
           <SheetHeader>
             <SheetTitle>Sepetiniz</SheetTitle>
             <SheetDescription>
-              Masa {tableNo} · {menu.restaurantName}
+              Masa {tableNo} · {restaurantName}
             </SheetDescription>
           </SheetHeader>
 
