@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-import { getMenuForRestaurant } from "@/lib/menu-data";
+import { getRestaurantDisplayName } from "@/lib/menu-data";
 import { QrMenuClient } from "./qr-menu-client";
 
 type RouteParams = {
@@ -14,11 +14,11 @@ export async function generateMetadata({
   params: Promise<RouteParams>;
 }): Promise<Metadata> {
   const { slug, table_no } = await params;
-  const menu = getMenuForRestaurant(slug);
+  const restaurantName = getRestaurantDisplayName(slug);
 
   return {
-    title: `${menu.restaurantName} · Masa ${table_no} | QR Menü`,
-    description: `${menu.restaurantName} dijital QR menüsü üzerinden masanıza sipariş verin.`,
+    title: `${restaurantName} · Masa ${table_no} | QR Menü`,
+    description: `${restaurantName} dijital QR menüsü üzerinden masanıza sipariş verin.`,
   };
 }
 
